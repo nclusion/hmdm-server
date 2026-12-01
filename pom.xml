@@ -63,6 +63,8 @@
 
         <poi.version>4.1.0</poi.version>
 
+        <activemq.version>5.15.16</activemq.version>
+
         <timestamp>${maven.build.timestamp}</timestamp>
         <maven.build.timestamp.format>D-HH-mm</maven.build.timestamp.format>
 
