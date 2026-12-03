@@ -46,8 +46,12 @@ npx playwright test
 
 `npx playwright test --list` and `npm run typecheck` need no variables.
 
-The HTML report goes to `playwright-report/`. Traces are off for the whole
-suite, because a trace would hold the typed password and the session cookie.
+The HTML report goes to `playwright-report/`. It holds no credential, but its
+request steps show the base URL and the device number. Treat it as private.
+
+Traces are off for the whole suite, because a trace would hold the typed
+password and the session cookie. The credentials are not typed with `fill`,
+because a fill step title holds the typed value and the report keeps it.
 Screenshots of a failed test stay on. The admin session goes to `.auth/`,
 which is never committed or uploaded.
 

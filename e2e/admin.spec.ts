@@ -1,9 +1,21 @@
 import path from 'node:path';
-import { expect, request, test } from '@playwright/test';
+import { expect, request, test, type Locator } from '@playwright/test';
 import { ADMIN_STATE, e2eEnv } from './env';
 import { DEVICE_NOT_FOUND, findDevice } from './hmdm-api';
 
 const adminState = path.resolve(__dirname, ADMIN_STATE);
+
+// Types a credential without a `fill` step. Playwright titles a fill step with
+// the typed value, and the HTML report keeps every step title, also with
+// traces off. An evaluate step title does not hold its argument. The input
+// event updates the AngularJS model.
+async function setSecret(field: Locator, value: string): Promise<void> {
+  await field.evaluate((element, text) => {
+    const input = element as HTMLInputElement;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
 
 test.describe.serial('admin', () => {
   test('check 5: the sign-in page loads with no console error', async ({ page }) => {
@@ -34,8 +46,8 @@ test.describe.serial('admin', () => {
   test('check 1: an admin signs in', async ({ page }) => {
     const { login, password } = e2eEnv();
     await page.goto('./');
-    await page.locator('#username').fill(login);
-    await page.locator('#password').fill(password);
+    await setSecret(page.locator('#username'), login);
+    await setSecret(page.locator('#password'), password);
     // The page hashes or encrypts the password before it sends it, so this
     // works with and without the server's transmitPassword setting.
     await page.locator('button[type=submit]').click();
@@ -49,7 +61,7 @@ test.describe.serial('admin', () => {
 
   test('check 2: the admin finds the e2e test device', async () => {
     // Each test gets a new page, so this one loads the session that check 1
-    // saved. A context made here does not inherit `use`, so it gets baseURL.
+    // saved.
     const { baseUrl, deviceNumber } = e2eEnv();
     const api = await request.newContext({ baseURL: baseUrl, storageState: adminState });
     try {
