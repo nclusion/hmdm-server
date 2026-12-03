@@ -17,9 +17,11 @@ export default defineConfig({
     // Off for the whole suite. A trace records typed values, request bodies
     // and cookies, and GitHub does not mask secrets in an artifact. Playwright
     // sets trace per worker, not per test, so one file cannot turn it on for
-    // check 5 alone. Screenshots hold no credential.
+    // check 5 alone.
     trace: 'off',
-    screenshot: 'only-on-failure',
+    // Off: a failure screenshot of the sign-in page shows the admin login.
+    // Only the admin checks use a page.
+    screenshot: 'off',
   },
   projects: [
     {

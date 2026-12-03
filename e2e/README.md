@@ -52,7 +52,8 @@ request steps show the base URL and the device number. Treat it as private.
 Traces are off for the whole suite, because a trace would hold the typed
 password and the session cookie. The credentials are not typed with `fill`,
 because a fill step title holds the typed value and the report keeps it.
-Screenshots of a failed test stay on. The admin session goes to `.auth/`,
+Screenshots are off, because a failure screenshot of the sign-in page shows the
+admin login. The admin session goes to `.auth/`,
 which is never committed or uploaded.
 
 ## Setup
