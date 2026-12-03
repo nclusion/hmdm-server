@@ -26,3 +26,25 @@ export async function findDevice(request: APIRequestContext, number: string): Pr
   const items: DeviceRow[] = body.data?.devices?.items ?? [];
   return items.find((item) => item.number === number);
 }
+
+// Call only after findDevice proves the device exists: the server makes a
+// new device for an unknown number (SyncResource, createNewDeviceOnDemand).
+export async function getConfiguration(
+  request: APIRequestContext,
+  number: string,
+): Promise<{ status: string; data?: { applications?: unknown[] } }> {
+  const response = await request.get(`rest/public/sync/configuration/${encodeURIComponent(number)}`);
+  expect(response.status(), 'device configuration HTTP status').toBe(200);
+  return response.json();
+}
+
+// Call only after findDevice proves the device exists (see getConfiguration).
+// The server replaces the device's stored info with this body and saves
+// custom1 when it is not null (SyncResource.updateDeviceInfo).
+export async function sendInfo(request: APIRequestContext, number: string, marker: string): Promise<{ status: string }> {
+  const response = await request.post('rest/public/sync/info', {
+    data: { deviceId: number, custom1: marker },
+  });
+  expect(response.status(), 'device info HTTP status').toBe(200);
+  return response.json();
+}
