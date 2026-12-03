@@ -1,0 +1,18 @@
+{
+  "name": "hmdm-e2e",
+  "private": true,
+  "description": "End-to-end checks that run against a deployed HMDM environment.",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "list": "playwright test --list"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
