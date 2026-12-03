@@ -14,8 +14,11 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: process.env.E2E_BASE_URL,
-    // Tests that type a credential or use the admin session turn traces off.
-    trace: 'retain-on-failure',
+    // Off for the whole suite. A trace records typed values, request bodies
+    // and cookies, and GitHub does not mask secrets in an artifact. Playwright
+    // sets trace per worker, not per test, so one file cannot turn it on for
+    // check 5 alone. Screenshots hold no credential.
+    trace: 'off',
     screenshot: 'only-on-failure',
   },
   projects: [
