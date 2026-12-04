@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, request, test, type Locator } from '@playwright/test';
+import { trackAppConsoleErrors } from './console-errors';
 import { ADMIN_STATE, e2eEnv } from './env';
 import { DEVICE_NOT_FOUND, findDevice } from './hmdm-api';
 
@@ -31,27 +32,14 @@ async function clearSecret(field: Locator): Promise<void> {
 test.describe.serial('admin', () => {
   test('check 5: the sign-in page loads with no console error', async ({ page }) => {
     const { baseUrl } = e2eEnv();
-    const errors: string[] = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error' && message.location().url.startsWith(baseUrl)) {
-        errors.push(`console: ${message.text()}`);
-      }
-    });
-    page.on('pageerror', (error) => {
-      // An uncaught error has no source URL of its own. Keep it when its
-      // stack names one of the app's scripts, or when the stack names none.
-      const stack = error.stack ?? '';
-      if (stack.includes(baseUrl) || !/https?:\/\//.test(stack)) {
-        errors.push(`pageerror: ${error.message}`);
-      }
-    });
+    const errors = trackAppConsoleErrors(page, baseUrl);
 
     await page.goto('./');
 
     await expect(page.locator('#username')).toBeVisible();
     await expect(page.locator('#password')).toBeVisible();
     await expect(page.locator('button[type=submit]')).toBeVisible();
-    expect(errors, 'console errors from the app').toEqual([]);
+    expect(errors.current(), 'console errors from the app').toEqual([]);
   });
 
   test('check 1: an admin signs in', async ({ page }) => {

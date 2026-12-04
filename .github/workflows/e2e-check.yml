@@ -1,5 +1,6 @@
 # Type-checks the e2e suite and lists its tests on each pull request that
-# changes it. It does not run the suite: that needs a deployed environment and
+# changes it. It also runs the console-filter tests against the local mock
+# server. It does not run the deployed suite: that needs an environment and
 # its credentials, and this workflow gets no secrets.
 
 name: 'E2E check'
@@ -39,3 +40,6 @@ jobs:
 
       - name: List the tests
         run: npm run list
+
+      - name: Console filter
+        run: npx playwright install chromium && npx playwright test -c playwright.mock.config.ts

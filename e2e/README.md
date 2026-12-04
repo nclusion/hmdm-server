@@ -8,7 +8,7 @@ Node project; the Maven build does not read it.
 
 | # | Check | How |
 |---|---|---|
-| 5 | The sign-in page loads with no console error | Browser: open the sign-in page. The form shows, and the app's own scripts log no error. |
+| 5 | The sign-in page loads with no console error | Browser: open the sign-in page. The form shows. A 404 for an optional xtra locale file is ignored. Any other console error from the app fails the check. |
 | 1 | An admin signs in | Browser: sign in as the e2e admin. The device list page shows. |
 | 2 | The admin finds the e2e test device | API, with the admin session: an exact device-number search finds the device. |
 | 3 | The test device gets its configuration | API: `GET rest/public/sync/configuration/<number>` answers OK with an applications list. |
