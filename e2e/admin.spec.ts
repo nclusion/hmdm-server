@@ -17,6 +17,17 @@ async function setSecret(field: Locator, value: string): Promise<void> {
   }, value);
 }
 
+// A failed sign-in keeps the password in the field. Playwright's error
+// snapshot then stores that field value in test-results, and the HTML
+// report attaches the snapshot. Clear it before any assertion can fail.
+async function clearSecret(field: Locator): Promise<void> {
+  await field.evaluate((element) => {
+    const input = element as HTMLInputElement;
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 test.describe.serial('admin', () => {
   test('check 5: the sign-in page loads with no console error', async ({ page }) => {
     const { baseUrl } = e2eEnv();
@@ -50,7 +61,12 @@ test.describe.serial('admin', () => {
     await setSecret(page.locator('#password'), password);
     // The page hashes or encrypts the password before it sends it, so this
     // works with and without the server's transmitPassword setting.
-    await page.locator('button[type=submit]').click();
+    // onLogin reads the model before this click returns.
+    try {
+      await page.locator('button[type=submit]').click();
+    } finally {
+      await clearSecret(page.locator('#password'));
+    }
 
     await expect(page).not.toHaveURL(/#\/login/);
     await expect(page.locator('[ng-controller="DevicesTabController"]')).toBeVisible();
