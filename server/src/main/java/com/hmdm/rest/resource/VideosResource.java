@@ -159,7 +159,8 @@ public class VideosResource {
         if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
             return null;
         }
-        return name;
+        // Neutralize characters that are unsafe in URLs and routing (for example ';' as path-parameter separator).
+        return FileUtil.adjustFileName(name);
     }
 
     /**

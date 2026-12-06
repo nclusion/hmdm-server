@@ -435,8 +435,10 @@ public class UpdateResource {
         return result;
     }
 
-    private String getFileNameFromUrl(String url) {
+    static String getFileNameFromUrl(String url) {
         int pos = url.lastIndexOf('/');
-        return url.substring(pos + 1);
+        String name = url.substring(pos + 1);
+        // Neutralize characters that are unsafe in URLs and routing (for example ';' as path-parameter separator).
+        return FileUtil.adjustFileName(name);
     }
 }

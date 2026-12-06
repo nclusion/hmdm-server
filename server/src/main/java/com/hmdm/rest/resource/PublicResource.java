@@ -215,12 +215,17 @@ public class PublicResource {
 
             Customer customer = this.customerDAO.findById(dbDevice.getCustomerId());
 
+            String uploadLocalPath = null;
+            String uploadFileName = null;
             boolean fileUploaded = false;
             if (fileDetail != null && !fileDetail.getFileName().isEmpty() && uploadedInputStream != null) {
+                // The client supplies the path and name; neutralize characters that are unsafe in URLs and routing.
+                uploadLocalPath = FileUtil.adjustFileName(request.getLocalPath());
+                uploadFileName = FileUtil.adjustFileName(request.getFileName());
                 File filesBase = new File(this.filesDirectory);
                 File customerBase = FileUtil.resolveContainedFile(filesBase, customer.getFilesDir());
                 File uploadFile = customerBase == null ? null
-                        : FileUtil.resolveContainedChild(customerBase, request.getLocalPath(), request.getFileName());
+                        : FileUtil.resolveContainedChild(customerBase, uploadLocalPath, uploadFileName);
                 if (uploadFile == null) {
                     logger.error("Attempt to upload a file outside the customer files directory");
                     return Response.PERMISSION_DENIED();
@@ -258,8 +263,8 @@ public class PublicResource {
             if (fileUploaded) {
                 String url = String.format("%s/files/%s/%s/%s", this.baseUrl,
                         URLEncoder.encode(customer.getFilesDir(), "UTF8"),
-                        URLEncoder.encode(request.getLocalPath(), "UTF8"),
-                        URLEncoder.encode(request.getFileName(), "UTF8"));
+                        URLEncoder.encode(uploadLocalPath, "UTF8"),
+                        URLEncoder.encode(uploadFileName, "UTF8"));
                 application.setUrl(url);
             }
 
