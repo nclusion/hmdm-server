@@ -61,7 +61,7 @@
         <junit.version>4.13.1</junit.version>
         <slf4j.version>2.0.16</slf4j.version>
 
-        <poi.version>4.1.0</poi.version>
+        <poi.version>5.5.1</poi.version>
 
         <activemq.version>5.19.12</activemq.version>
 
@@ -270,6 +270,12 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-log4j12</artifactId>
             <version>${slf4j.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-to-slf4j</artifactId>
+            <version>2.24.3</version>
         </dependency>
 
         <!-- XLSX poi -->
