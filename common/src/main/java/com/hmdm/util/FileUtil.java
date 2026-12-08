@@ -325,6 +325,50 @@ public final class FileUtil {
 
     }
 
+    /**
+     * <p>Renames a file of the customer. Both paths are relative to the customer files directory, and both must
+     * stay inside it, symbolic links included.</p>
+     *
+     * @param customer a customer account which the file belongs to.
+     * @param filesDirectory a directory which holds all the files maintained by the application.
+     * @param oldPath the current path of the file.
+     * @param newPath the new path of the file. The caller applies {@link #adjustFileName(String)} first.
+     * @return the moved file, or {@code null} if a path leaves the customer directory, the source is not a file,
+     *         or the move fails.
+     * @throws FileExistsException if a file already exists at {@code newPath}.
+     */
+    public static File renameContainedFile(Customer customer, String filesDirectory, String oldPath, String newPath) {
+        File customerBase = resolveContainedFile(new File(filesDirectory), nullToEmpty(customer.getFilesDir()));
+        if (customerBase == null) {
+            return null;
+        }
+        File source = resolveContainedChild(customerBase, oldPath);
+        if (source == null || !source.isFile()) {
+            return null;
+        }
+        File target = resolveContainedChild(customerBase, newPath);
+        if (target == null) {
+            return null;
+        }
+        if (target.exists()) {
+            throw new FileExistsException(customer, target.getName());
+        }
+        File parent = target.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+            // mkdirs can follow a symbolic link that appeared after the check; prove the parent again.
+            if (confirmContained(customerBase, parent.getPath()) == null) {
+                return null;
+            }
+        }
+        try {
+            Files.move(source.toPath(), target.toPath());
+            return target;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     public static String translateURLToLocalFilePath(Customer customer, String url, String baseUrl) {
         final String prefixWithoutCustomer = baseUrl + "/files/";
         String prefix = prefixWithoutCustomer;

@@ -23,13 +23,12 @@ package com.hmdm.persistence.domain;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.hmdm.util.FileUtil;
 import io.swagger.annotations.ApiModel;
 import io.swagger.annotations.ApiModelProperty;
 
 import java.io.File;
 import java.io.Serializable;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 
 /**
  * <p>A specification of a single file uploaded to server by client.</p>
@@ -220,15 +219,21 @@ public class UploadedFile implements Serializable, CustomerData {
         }
     }
 
+    /**
+     * <p>Returns the file on disk for {@link #getFilePath()}, under the customer files directory. The file does not
+     * have to exist.</p>
+     *
+     * @return the canonical file, or {@code null} if the stored path or the customer directory leaves the files
+     *         directory.
+     */
     public File getFileByPath(String filesDirectory, Customer customer) {
         final String customerFilesBaseDir = customer.getFilesDir();
-        if (customerFilesBaseDir != null && !customerFilesBaseDir.isEmpty()) {
-            Path path = Paths.get(filesDirectory, customerFilesBaseDir, this.filePath);
-            return path.toFile();
-        } else {
-            Path path = Paths.get(filesDirectory, this.filePath);
-            return path.toFile();
+        File customerBase = FileUtil.resolveContainedFile(new File(filesDirectory),
+                customerFilesBaseDir == null ? "" : customerFilesBaseDir);
+        if (customerBase == null) {
+            return null;
         }
+        return FileUtil.resolveContainedChild(customerBase, this.filePath);
     }
 
     public String getUrl(String baseUrl, Customer customer) {

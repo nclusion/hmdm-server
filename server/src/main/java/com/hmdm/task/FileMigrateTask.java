@@ -10,6 +10,7 @@ import com.hmdm.persistence.domain.Customer;
 import com.hmdm.persistence.domain.UploadedFile;
 import com.hmdm.persistence.mapper.ConfigurationFileMapper;
 import com.hmdm.persistence.mapper.UploadedFileMapper;
+import com.hmdm.util.FileUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,7 +59,8 @@ public class FileMigrateTask implements Runnable {
 
             List<ConfigurationFile> oldFiles = mapper.getOldStyleConfigurationFiles();
             oldFiles.forEach(cf -> {
-                logger.info("Migrating config file: id=" + cf.getId() + ", filePath=" + cf.getFilePath() + ", URL=" + cf.getExternalUrl());
+                logger.info("Migrating config file: id=" + cf.getId() + ", configurationId=" + cf.getConfigurationId()
+                        + ", fileId=" + cf.getFileId());
 
                 Configuration configuration = unsecureDAO.getConfigurationById(cf.getConfigurationId());
                 if (configuration == null) {
@@ -94,6 +96,11 @@ public class FileMigrateTask implements Runnable {
                     file.setReplaceVariables(cf.isReplaceVariables());
                     Path customerDir = isSingleCustomer ? rootDir : Paths.get(this.filesDirectory, customer.getFilesDir());
                     Path filePath = Paths.get(customerDir.toString(), cf.getFilePath());
+                    if (!isContained(rootDir, customerDir) || !isContained(customerDir, filePath)) {
+                        // The stored path leaves the files directory: neither migrate nor delete the row.
+                        logger.warn("Config file id=" + cf.getId() + " has a path outside the customer files directory, skipped");
+                        return;
+                    }
                     if (Files.isRegularFile(filePath)) {
                         try {
                             BasicFileAttributes attrs = Files.readAttributes(filePath, BasicFileAttributes.class);
@@ -176,6 +183,14 @@ public class FileMigrateTask implements Runnable {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * <p>Returns {@code true} when {@code path} stays inside {@code base}, symbolic links included. The path is
+     * checked as built, so the task reads the same file that it checks.</p>
+     */
+    private static boolean isContained(Path base, Path path) {
+        return FileUtil.confirmContained(base.toAbsolutePath().toFile(), path.toAbsolutePath().toString()) != null;
     }
 
     private void deleteOrphanedDuplicates() {

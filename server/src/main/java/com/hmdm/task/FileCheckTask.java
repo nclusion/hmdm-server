@@ -9,12 +9,14 @@ import com.hmdm.persistence.domain.Customer;
 import com.hmdm.persistence.domain.UploadedFile;
 import com.hmdm.service.EmailService;
 import com.hmdm.service.MailchimpService;
+import com.hmdm.util.FileUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -52,8 +54,16 @@ public class FileCheckTask implements Runnable {
                 List<Customer> customers = unsecureDAO.getAllCustomersUnsecure();
                 for (Customer customer : customers) {
                     if (!customer.isMaster()) {
+                        // A customer without its own directory would index the files of all customers.
+                        String customerFilesDir = customer.getFilesDir();
+                        File customerBase = customerFilesDir == null || customerFilesDir.isEmpty() ? null
+                                : FileUtil.resolveContainedChild(new File(this.filesDirectory), customerFilesDir);
+                        if (customerBase == null) {
+                            logger.warn("Customer id=" + customer.getId() + " has no files directory inside the files directory, skipped");
+                            continue;
+                        }
                         customerId = customer.getId();
-                        rootDir = Paths.get(this.filesDirectory, customer.getFilesDir());
+                        rootDir = customerBase.toPath();
                         checkFiles(rootDir);
                     }
                 }
@@ -66,9 +76,10 @@ public class FileCheckTask implements Runnable {
     private void checkFiles(Path directory) {
         try (Stream<Path> stream = Files.list(directory)) {
             stream.forEach(path -> {
-                if (Files.isDirectory(path)) {
+                // Symbolic links are skipped: they can leave the customer directory or form a loop.
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                     checkFiles(path);
-                } else if (Files.isRegularFile(path)) {
+                } else if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     checkFile(path);
                 }
             });
@@ -83,12 +94,7 @@ public class FileCheckTask implements Runnable {
             return;
         }
 
-        String filePath = file.toString();
-        String rootPath = rootDir.toString();
-        if (filePath.startsWith(rootPath) && filePath.length() > rootPath.length()) {
-            // +1 to remove path separator
-            filePath = filePath.substring(rootPath.length() + 1);
-        }
+        String filePath = rootDir.relativize(file).toString();
 
         UploadedFile uploadedFile = unsecureDAO.getUploadedFileByPath(customerId, filePath);
         if (uploadedFile == null) {
@@ -109,7 +115,7 @@ public class FileCheckTask implements Runnable {
                 unsecureDAO.updateUploadedFile(uploadedFile);
             }
         } catch (IOException e) {
-            logger.error("Failed to get attributes of " + file.toString() + ": " + e.getMessage());
+            logger.error("Failed to get attributes of a file of customer id=" + customerId);
             e.printStackTrace();
             return;
         }

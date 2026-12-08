@@ -78,7 +78,7 @@ public class FileView implements Serializable {
         if (!f.isExternal()) {
             setFilePath(f.getFilePath().replace(File.separator, "/"));
             File file = f.getFileByPath(filesDirectory, customer);
-            if (!file.exists()) {
+            if (file == null || !file.exists()) {
                 setSize(-1);
             } else {
                 setSize(file.length());

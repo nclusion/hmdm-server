@@ -138,4 +138,57 @@ public class ExternalUrlAccessTests {
                     || expected.getMessage().toLowerCase().contains("unsafe"));
         }
     }
+
+    @Test
+    public void openValidatedStreamRejectsEachBlockedTarget() {
+        String[] targets = {
+                "http://127.0.0.1/",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://10.0.0.1/payload",
+                "file:///etc/passwd",
+        };
+        for (String target : targets) {
+            try {
+                ExternalUrlAccess.openValidatedStream(target).close();
+                Assert.fail("expected IOException for " + target);
+            } catch (java.io.IOException expected) {
+                Assert.assertTrue(target + ": " + expected.getMessage(),
+                        expected.getMessage().startsWith("Rejected unsafe external URL"));
+            }
+        }
+    }
+
+    /**
+     * <p>A public host can answer with a redirect to a blocked address. The stream must not follow it. The test
+     * server listens on loopback, which the address check refuses, so the test replaces that check.</p>
+     */
+    @Test
+    public void openValidatedStreamRejectsARedirectToABlockedTarget() throws Exception {
+        String[] targets = {
+                "http://127.0.0.1/",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://10.0.0.1/payload",
+                "file:///etc/passwd",
+        };
+        for (String target : targets) {
+            com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                    new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+            server.createContext("/", exchange -> {
+                exchange.getResponseHeaders().add("Location", target);
+                exchange.sendResponseHeaders(302, -1);
+                exchange.close();
+            });
+            server.start();
+            try {
+                String redirecting = "http://127.0.0.1:" + server.getAddress().getPort() + "/file";
+                ExternalUrlAccess.openValidatedStream(redirecting, url -> url.equals(redirecting)).close();
+                Assert.fail("expected IOException for a redirect to " + target);
+            } catch (java.io.IOException expected) {
+                Assert.assertTrue(target + ": " + expected.getMessage(),
+                        expected.getMessage().startsWith("Rejected HTTP redirect"));
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
 }

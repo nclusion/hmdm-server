@@ -296,39 +296,75 @@ public class FilesResource {
         }).orElse(Response.PERMISSION_DENIED());
     }
 
+    /**
+     * <p>Updates a stored file. The database row gives the customer, the kind (uploaded or external) and the old
+     * path; the request cannot change them. For an uploaded file, the request can replace the content with a
+     * staged upload and give a new path. Every path must stay inside the customer files directory.</p>
+     */
     private Response updateFileInternal(UploadedFile uploadedFile) {
         return SecurityContext.get().getCurrentUser().map(u -> {
-            Customer customer = customerDAO.findById(u.getCustomerId());
-            if (!uploadedFile.isExternal()) {
-                UploadedFile dbFile = uploadedFileDAO.getById(uploadedFile.getId());
-                if (!StringUtil.isEmpty(uploadedFile.getTmpPath())) {
-                    // Renew the file content - remove the old file and overwrite with the new content
-                    FileUtil.deleteFile(customer, filesDirectory, dbFile.getFilePath());
-                    File movedFile = FileUtil.moveFile(customer, filesDirectory, dbFile.getSubdir(),
-                            uploadedFile.getTmpPath(), dbFile.getFileName());
-                    if (movedFile == null) {
-                        return Response.ERROR("error.file.save");
-                    }
-                    try {
-                        BasicFileAttributes attrs = Files.readAttributes(movedFile.toPath(), BasicFileAttributes.class);
-                        uploadedFile.setUploadTime(attrs.lastModifiedTime().toMillis());
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                        return Response.INTERNAL_ERROR();
-                    }
+            // getById refuses a row of another customer.
+            UploadedFile dbFile = uploadedFileDAO.getById(uploadedFile.getId());
+            if (dbFile == null) {
+                return Response.ERROR("error.file.save");
+            }
+            uploadedFile.setCustomerId(dbFile.getCustomerId());
+            uploadedFile.setExternal(dbFile.isExternal());
+            if (dbFile.isExternal()) {
+                uploadedFile.setFilePath(dbFile.getFilePath());
+                uploadedFileDAO.update(uploadedFile);
+                return Response.OK();
+            }
+            uploadedFile.setExternalUrl(dbFile.getExternalUrl());
+
+            Customer customer = customerDAO.findById(dbFile.getCustomerId());
+            if (customer == null || dbFile.getFileByPath(filesDirectory, customer) == null) {
+                logger.error("Attempt to update file {} with a stored path outside the customer directory by user {}",
+                        dbFile.getId(), SecurityContext.get().getCurrentUserName());
+                return Response.PERMISSION_DENIED();
+            }
+            // Names are stored as moved: neutralize characters that are unsafe in URLs and routing.
+            String newPath = FileUtil.adjustFileName(
+                    uploadedFile.getFilePath() == null ? dbFile.getFilePath() : uploadedFile.getFilePath());
+            if (!FileUtil.isSafePath(newPath)) {
+                logger.error("Attempt to move file {} to an unsafe path by user {}",
+                        dbFile.getId(), SecurityContext.get().getCurrentUserName());
+                return Response.PERMISSION_DENIED();
+            }
+            uploadedFile.setFilePath(newPath);
+
+            if (!StringUtil.isEmpty(uploadedFile.getTmpPath())) {
+                // Check the staged upload before the old content is removed.
+                if (!FileUtil.isStagedTempPath(filesDirectory, uploadedFile.getTmpPath())) {
+                    logger.error("Attempt to replace file {} from outside the upload directory by user {}",
+                            dbFile.getId(), SecurityContext.get().getCurrentUserName());
+                    return Response.PERMISSION_DENIED();
                 }
-                if (!dbFile.getFilePath().equals(uploadedFile.getFilePath())) {
-                    if (!FileUtil.isSafePath(uploadedFile.getFilePath())) {
-                        logger.error("Attempt to move a file to unsafe path: " + uploadedFile.getFilePath());
-                        return Response.PERMISSION_DENIED();
-                    }
-                    String srcPath = String.format("%s/%s/%s", filesDirectory, customer.getFilesDir(), dbFile.getFilePath());
-                    File movedFile = FileUtil.moveFile(customer, filesDirectory, "",
-                            srcPath, uploadedFile.getFilePath());
+                // Renew the file content - remove the old file and overwrite with the new content
+                FileUtil.deleteFile(customer, filesDirectory, dbFile.getFilePath());
+                File movedFile = FileUtil.moveFile(customer, filesDirectory, dbFile.getSubdir(),
+                        uploadedFile.getTmpPath(), dbFile.getFileName());
+                if (movedFile == null) {
+                    return Response.ERROR("error.file.save");
+                }
+                try {
+                    BasicFileAttributes attrs = Files.readAttributes(movedFile.toPath(), BasicFileAttributes.class);
+                    uploadedFile.setUploadTime(attrs.lastModifiedTime().toMillis());
+                } catch (IOException e) {
+                    e.printStackTrace();
+                    return Response.INTERNAL_ERROR();
+                }
+            }
+            if (!dbFile.getFilePath().equals(newPath)) {
+                try {
+                    File movedFile = FileUtil.renameContainedFile(customer, filesDirectory, dbFile.getFilePath(), newPath);
                     if (movedFile == null) {
-                        logger.error("Failed to move a file to path: " + uploadedFile.getFilePath());
+                        logger.error("Failed to move file {} for user {}",
+                                dbFile.getId(), SecurityContext.get().getCurrentUserName());
                         return Response.ERROR("error.file.save");
                     }
+                } catch (FileExistsException e) {
+                    return Response.FILE_EXISTS();
                 }
             }
             uploadedFileDAO.update(uploadedFile);

@@ -31,6 +31,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.util.Locale;
+import java.util.function.Predicate;
 
 /**
  * <p>Validates and opens external HTTP(S) URLs for server-side fetches (e.g. configuration-file
@@ -167,7 +168,15 @@ public final class ExternalUrlAccess {
      * @throws IOException if the URL is unsafe, the response is a redirect/error, or I/O fails
      */
     public static InputStream openValidatedStream(String externalUrl) throws IOException {
-        if (!isSafeExternalUrl(externalUrl)) {
+        return openValidatedStream(externalUrl, ExternalUrlAccess::isSafeExternalUrl);
+    }
+
+    /**
+     * <p>Like {@link #openValidatedStream(String)}, with the URL check given by the caller. Tests use it to reach
+     * a local server; production code uses the public method.</p>
+     */
+    static InputStream openValidatedStream(String externalUrl, Predicate<String> isSafe) throws IOException {
+        if (!isSafe.test(externalUrl)) {
             throw new IOException("Rejected unsafe external URL: " + sanitizeForLog(externalUrl));
         }
 
