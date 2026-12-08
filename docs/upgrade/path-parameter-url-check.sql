@@ -1,58 +1,83 @@
 --
--- Pre-release data check: find stored file names and URLs that contain a semicolon.
+-- Pre-release data check: find stored file names and URLs that contain ';' or its URL encoding '%3B'.
 --
--- Why: the server now replaces ';' with '_' in every uploaded file name (the semicolon is a
--- path-parameter separator in URL routing, so a name containing it can no longer be created).
--- Rows that were stored with ';' or its URL encoding '%3B' BEFORE this change are unreachable:
--- request URIs containing a semicolon are rejected by the path-parameter filter (HTTP 400).
--- Run these read-only queries against every deployed HMDM database before the release and
--- rename each reported row: change the stored value and move the physical file the same way
--- (replace each ';' with '_'), so that the stored value matches the file on disk.
+-- The server replaces ';' with '_' in every uploaded file name, because ';' is the path-parameter
+-- separator in URL routing. The path-parameter filter refuses each request URI to this server that
+-- contains ';' or '%3B' (HTTP 400). A server-local file whose stored name holds either one is thus
+-- unreachable.
 --
--- The queries only read; they change nothing.
+-- Run this query against every deployed HMDM database before the release. It only reads.
+-- Rename each reported row: change the stored value and move the physical file the same way.
+--
+-- Columns:
+--   table_name, column_name  where the value is stored
+--   id                       the row id in table_name
+--   customer_id              the customer; customers.filesDir is that customer's folder in files.directory
+--   value                    the stored value that matched
+--
+-- Columns examined and not included: configurationFiles.devicePath (a path on the device, not served),
+-- configurations.defaultFilePath (a device-side default), configurations.newServerUrl (a server URL, not a
+-- file), customers.filesDir (set by an administrator, not uploaded), applicationVersions.apkHash,
+-- applications.iconText, applicationVersionsTemp and applicationFilesToCopyTemp (scratch tables of an old
+-- migration; no code reads them). applications.url was dropped by Liquibase and does not exist.
 
--- 1. Applications: the stored download URL (applications.url).
-SELECT 'applications'::text AS table_name,
-       a.id,
-       a.customerId,
-       a.url AS value
-FROM applications a
-WHERE a.url ILIKE '%;%'
-   OR a.url ILIKE '%\%3B%' ESCAPE '\';
+WITH matches AS (
+    SELECT 'applicationVersions'::text AS table_name, 'url'::text AS column_name,
+           v.id, a.customerId AS customer_id, v.url AS value
+    FROM applicationVersions v
+    JOIN applications a ON a.id = v.applicationId
+    WHERE v.url LIKE '%;%' OR v.url ILIKE '%\%3B%' ESCAPE '\'
 
--- 2. Application versions: the stored download URLs (applicationVersions.url / urlArmeabi / urlArm64).
-SELECT 'applicationVersions'::text AS table_name,
-       v.id,
-       a.customerId,
-       v.url AS value
-FROM applicationVersions v
-JOIN applications a ON a.id = v.applicationId
-WHERE v.url ILIKE '%;%'
-   OR v.url ILIKE '%\%3B%' ESCAPE '\'
-   OR v.urlArmeabi ILIKE '%;%'
-   OR v.urlArmeabi ILIKE '%\%3B%' ESCAPE '\'
-   OR v.urlArm64 ILIKE '%;%'
-   OR v.urlArm64 ILIKE '%\%3B%' ESCAPE '\';
+    UNION ALL
+    SELECT 'applicationVersions', 'urlArmeabi',
+           v.id, a.customerId, v.urlArmeabi
+    FROM applicationVersions v
+    JOIN applications a ON a.id = v.applicationId
+    WHERE v.urlArmeabi LIKE '%;%' OR v.urlArmeabi ILIKE '%\%3B%' ESCAPE '\'
 
--- 3. Uploaded files: the stored file path (uploadedFiles.filePath).
---    This table has no url/checksum columns; only the file path is persisted.
-SELECT 'uploadedFiles'::text AS table_name,
-       f.id,
-       f.customerId,
-       f.filePath AS value
-FROM uploadedFiles f
-WHERE f.filePath ILIKE '%;%'
-   OR f.filePath ILIKE '%\%3B%' ESCAPE '\';
+    UNION ALL
+    SELECT 'applicationVersions', 'urlArm64',
+           v.id, a.customerId, v.urlArm64
+    FROM applicationVersions v
+    JOIN applications a ON a.id = v.applicationId
+    WHERE v.urlArm64 LIKE '%;%' OR v.urlArm64 ILIKE '%\%3B%' ESCAPE '\'
 
--- 4. Configuration files: the stored file path and external URL
---    (configurationFiles.filePath / externalUrl; devicePath is a device-side location, not served).
-SELECT 'configurationFiles'::text AS table_name,
-       cf.id,
-       c.customerId,
-       cf.filePath || ' / ' || COALESCE(cf.externalUrl, '') AS value
-FROM configurationFiles cf
-JOIN configurations c ON c.id = cf.configurationId
-WHERE cf.filePath ILIKE '%;%'
-   OR cf.filePath ILIKE '%\%3B%' ESCAPE '\'
-   OR cf.externalUrl ILIKE '%;%'
-   OR cf.externalUrl ILIKE '%\%3B%' ESCAPE '\';
+    UNION ALL
+    SELECT 'uploadedFiles', 'filePath',
+           f.id, f.customerId, f.filePath
+    FROM uploadedFiles f
+    WHERE f.filePath LIKE '%;%' OR f.filePath ILIKE '%\%3B%' ESCAPE '\'
+
+    UNION ALL
+    SELECT 'configurationFiles', 'filePath',
+           cf.id, c.customerId, cf.filePath
+    FROM configurationFiles cf
+    JOIN configurations c ON c.id = cf.configurationId
+    WHERE cf.filePath LIKE '%;%' OR cf.filePath ILIKE '%\%3B%' ESCAPE '\'
+
+    UNION ALL
+    SELECT 'configurationFiles', 'externalUrl',
+           cf.id, c.customerId, cf.externalUrl
+    FROM configurationFiles cf
+    JOIN configurations c ON c.id = cf.configurationId
+    WHERE cf.externalUrl LIKE '%;%' OR cf.externalUrl ILIKE '%\%3B%' ESCAPE '\'
+
+    UNION ALL
+    SELECT 'configurations', 'backgroundImageUrl',
+           c.id, c.customerId, c.backgroundImageUrl
+    FROM configurations c
+    WHERE c.backgroundImageUrl LIKE '%;%' OR c.backgroundImageUrl ILIKE '%\%3B%' ESCAPE '\'
+
+    UNION ALL
+    SELECT 'settings', 'backgroundImageUrl',
+           s.id, s.customerId, s.backgroundImageUrl
+    FROM settings s
+    WHERE s.backgroundImageUrl LIKE '%;%' OR s.backgroundImageUrl ILIKE '%\%3B%' ESCAPE '\'
+)
+SELECT table_name,
+       column_name,
+       id,
+       customer_id,
+       value
+FROM matches
+ORDER BY table_name, column_name, id;
