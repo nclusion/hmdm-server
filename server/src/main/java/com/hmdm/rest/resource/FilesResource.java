@@ -323,49 +323,55 @@ public class FilesResource {
                         dbFile.getId(), SecurityContext.get().getCurrentUserName());
                 return Response.PERMISSION_DENIED();
             }
-            // Names are stored as moved: neutralize characters that are unsafe in URLs and routing.
-            String newPath = FileUtil.adjustFileName(
-                    uploadedFile.getFilePath() == null ? dbFile.getFilePath() : uploadedFile.getFilePath());
-            if (!FileUtil.isSafePath(newPath)) {
+            String oldPath = dbFile.getFilePath();
+            String requestedPath = uploadedFile.getFilePath() == null ? oldPath : uploadedFile.getFilePath();
+            // A new name is stored as moved: neutralize characters that are unsafe in URLs and routing. An unchanged
+            // name stays as stored, so a file indexed from disk under a raw name keeps its path and its URL.
+            String newPath = requestedPath.equals(oldPath) ? oldPath : FileUtil.adjustFileName(requestedPath);
+            boolean rename = !newPath.equals(oldPath);
+            if (rename && !FileUtil.isSafePath(newPath)) {
                 logger.error("Attempt to move file {} to an unsafe path by user {}",
                         dbFile.getId(), SecurityContext.get().getCurrentUserName());
                 return Response.PERMISSION_DENIED();
             }
             uploadedFile.setFilePath(newPath);
 
-            if (!StringUtil.isEmpty(uploadedFile.getTmpPath())) {
-                // Check the staged upload before the old content is removed.
-                if (!FileUtil.isStagedTempPath(filesDirectory, uploadedFile.getTmpPath())) {
-                    logger.error("Attempt to replace file {} from outside the upload directory by user {}",
-                            dbFile.getId(), SecurityContext.get().getCurrentUserName());
-                    return Response.PERMISSION_DENIED();
-                }
-                // Renew the file content - remove the old file and overwrite with the new content
-                FileUtil.deleteFile(customer, filesDirectory, dbFile.getFilePath());
-                File movedFile = FileUtil.moveFile(customer, filesDirectory, dbFile.getSubdir(),
-                        uploadedFile.getTmpPath(), dbFile.getFileName());
-                if (movedFile == null) {
-                    return Response.ERROR("error.file.save");
-                }
-                try {
-                    BasicFileAttributes attrs = Files.readAttributes(movedFile.toPath(), BasicFileAttributes.class);
-                    uploadedFile.setUploadTime(attrs.lastModifiedTime().toMillis());
-                } catch (IOException e) {
-                    e.printStackTrace();
-                    return Response.INTERNAL_ERROR();
-                }
-            }
-            if (!dbFile.getFilePath().equals(newPath)) {
-                try {
-                    File movedFile = FileUtil.renameContainedFile(customer, filesDirectory, dbFile.getFilePath(), newPath);
+            try {
+                if (!StringUtil.isEmpty(uploadedFile.getTmpPath())) {
+                    if (!FileUtil.isStagedTempPath(filesDirectory, uploadedFile.getTmpPath())) {
+                        logger.error("Attempt to replace file {} from outside the upload directory by user {}",
+                                dbFile.getId(), SecurityContext.get().getCurrentUserName());
+                        return Response.PERMISSION_DENIED();
+                    }
+                    // The new content goes straight to its final path. The old file is removed only after that
+                    // succeeds, so a refused or failed move leaves the stored file as it was.
+                    File movedFile = FileUtil.moveStagedFile(customer, filesDirectory, uploadedFile.getTmpPath(),
+                            newPath, !rename);
+                    if (movedFile == null) {
+                        logger.error("Failed to save file {} for user {}",
+                                dbFile.getId(), SecurityContext.get().getCurrentUserName());
+                        return Response.ERROR("error.file.save");
+                    }
+                    if (rename) {
+                        FileUtil.deleteFile(customer, filesDirectory, oldPath);
+                    }
+                    try {
+                        BasicFileAttributes attrs = Files.readAttributes(movedFile.toPath(), BasicFileAttributes.class);
+                        uploadedFile.setUploadTime(attrs.lastModifiedTime().toMillis());
+                    } catch (IOException e) {
+                        e.printStackTrace();
+                        return Response.INTERNAL_ERROR();
+                    }
+                } else if (rename) {
+                    File movedFile = FileUtil.renameContainedFile(customer, filesDirectory, oldPath, newPath);
                     if (movedFile == null) {
                         logger.error("Failed to move file {} for user {}",
                                 dbFile.getId(), SecurityContext.get().getCurrentUserName());
                         return Response.ERROR("error.file.save");
                     }
-                } catch (FileExistsException e) {
-                    return Response.FILE_EXISTS();
                 }
+            } catch (FileExistsException e) {
+                return Response.FILE_EXISTS();
             }
             uploadedFileDAO.update(uploadedFile);
             return Response.OK();

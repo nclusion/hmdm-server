@@ -212,6 +212,75 @@ public class FilesResourceUpdatePathTest {
                 new String(Files.readAllBytes(new File(customerDir, "a.txt").toPath()), StandardCharsets.UTF_8));
     }
 
+    @Test
+    public void replacesTheContentOfALegacyNameInPlace() throws Exception {
+        dbFile.setFilePath("My Docs/a (1).txt");
+        write(new File(customerDir, "My Docs/a (1).txt"));
+        UploadedFile request = request("My Docs/a (1).txt");
+        request.setTmpPath(staged("new content").getAbsolutePath());
+
+        Response response = resource.updateFile(request);
+
+        assertEquals(Response.ResponseStatus.OK, response.getStatus());
+        assertEquals("new content", read(new File(customerDir, "My Docs/a (1).txt")));
+        assertFalse(new File(customerDir, "My_Docs").exists());
+        assertEquals("My Docs/a (1).txt", updated.get(0).getFilePath());
+    }
+
+    @Test
+    public void anUnchangedLegacyNameIsNotRenamed() throws Exception {
+        dbFile.setFilePath("a (1).txt");
+        write(new File(customerDir, "a (1).txt"));
+        write(new File(customerDir, "a_1.txt"));
+
+        Response response = resource.updateFile(request("a (1).txt"));
+
+        assertEquals(Response.ResponseStatus.OK, response.getStatus());
+        assertEquals("content", read(new File(customerDir, "a (1).txt")));
+        assertEquals("a (1).txt", updated.get(0).getFilePath());
+    }
+
+    @Test
+    public void replacesTheContentAndRenamesTogether() throws Exception {
+        write(new File(customerDir, "a.txt"));
+        UploadedFile request = request("sub/b c.txt");
+        request.setTmpPath(staged("new content").getAbsolutePath());
+
+        Response response = resource.updateFile(request);
+
+        assertEquals(Response.ResponseStatus.OK, response.getStatus());
+        assertEquals("new content", read(new File(customerDir, "sub/b_c.txt")));
+        assertFalse(new File(customerDir, "a.txt").exists());
+        assertEquals("sub/b_c.txt", updated.get(0).getFilePath());
+    }
+
+    @Test
+    public void keepsTheOldContentWhenTheNewNameIsTaken() throws Exception {
+        write(new File(customerDir, "a.txt"));
+        File taken = write(new File(customerDir, "b.txt"));
+        Files.write(taken.toPath(), "other".getBytes(StandardCharsets.UTF_8));
+        UploadedFile request = request("b.txt");
+        request.setTmpPath(staged("new content").getAbsolutePath());
+
+        Response response = resource.updateFile(request);
+
+        assertEquals(Response.ResponseStatus.ERROR, response.getStatus());
+        assertEquals("error.duplicate.file", response.getMessage());
+        assertEquals("content", read(new File(customerDir, "a.txt")));
+        assertEquals("other", read(taken));
+        assertTrue(updated.isEmpty());
+    }
+
+    private File staged(String content) throws Exception {
+        File staged = FileUtil.createTempFile(files.getAbsolutePath(), "new.txt");
+        Files.write(staged.toPath(), content.getBytes(StandardCharsets.UTF_8));
+        return staged;
+    }
+
+    private static String read(File file) throws Exception {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
     private UploadedFile request(String filePath) {
         UploadedFile request = new UploadedFile();
         request.setId(FILE_ID);
