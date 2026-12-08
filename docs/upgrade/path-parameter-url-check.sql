@@ -4,16 +4,20 @@
 -- The server replaces ';' with '_' in every uploaded file name, because ';' is the path-parameter
 -- separator in URL routing. The path-parameter filter refuses each request URI to this server that
 -- contains ';' or '%3B' (HTTP 400). A server-local file whose stored name holds either one is thus
--- unreachable.
+-- unreachable. External URLs (another host) are not affected.
 --
 -- Run this query against every deployed HMDM database before the release. It only reads.
--- Rename each reported row: change the stored value and move the physical file the same way.
+-- Then follow path-parameter-url-check.md (beside this file) for each row: it tells which rows to
+-- leave alone, and how to rename the stored value and the file on disk together.
 --
 -- Columns:
 --   table_name, column_name  where the value is stored
 --   id                       the row id in table_name
 --   customer_id              the customer; customers.filesDir is that customer's folder in files.directory
 --   value                    the stored value that matched
+--   url_host                 the host of the value if it is an absolute URL, or NULL if it is a relative path.
+--                            A row is server-local if url_host is NULL or is the host of this server's base.url.
+--                            Every other row is an external URL: take no action.
 --
 -- Columns examined and not included: configurationFiles.devicePath (a path on the device, not served),
 -- configurations.defaultFilePath (a device-side default), configurations.newServerUrl (a server URL, not a
@@ -78,6 +82,7 @@ SELECT table_name,
        column_name,
        id,
        customer_id,
-       value
+       value,
+       substring(value FROM '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#:]+)') AS url_host
 FROM matches
 ORDER BY table_name, column_name, id;
