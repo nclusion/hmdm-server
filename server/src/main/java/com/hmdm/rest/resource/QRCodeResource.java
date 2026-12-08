@@ -57,7 +57,6 @@ import java.io.*;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
@@ -126,14 +125,14 @@ public class QRCodeResource {
                                                     @QueryParam("useId") @ApiParam("Which parameter to use as a device ID") String useId,
                                                     @QueryParam("group") @ApiParam("Groups to assign when creating a device") List<String> groups,
                                                     @Context HttpServletRequest req) {
-        logger.info("Generating JSON for configuration key: {}", fingerprint(id));
+        logger.info("Generating JSON for configuration key: {}", CryptoUtil.fingerprint(id));
         try {
             Configuration configuration = this.unsecureDAO.getConfigurationByQRCodeKey(id);
             if (configuration != null) {
                 String res = generateExtrasBundle(deviceID, createOnDemand, configuration, groups, useId, req.getContextPath());
                 return javax.ws.rs.core.Response.ok(res).build();
             } else {
-                logger.error("Configuration not found for key: {}", fingerprint(id));
+                logger.error("Configuration not found for key: {}", CryptoUtil.fingerprint(id));
                 return javax.ws.rs.core.Response.serverError().build();
             }
 
@@ -169,7 +168,7 @@ public class QRCodeResource {
                                                     @QueryParam("useId") @ApiParam("Which parameter to use as a device ID") String useId,
                                                     @QueryParam("group") @ApiParam("Groups to assign when creating a device") List<String> groups,
                                                     @Context HttpServletRequest req) {
-        logger.info("Generating QR-code image for configuration key: {}", fingerprint(id));
+        logger.info("Generating QR-code image for configuration key: {}", CryptoUtil.fingerprint(id));
         try {
             Configuration configuration = this.unsecureDAO.getConfigurationByQRCodeKey(id);
             if (configuration != null) {
@@ -254,7 +253,7 @@ public class QRCodeResource {
                     logger.info("Configuration {} does not have a main app set", configuration.getId());
                 }
             } else {
-                logger.info("Configuration not found for QR-code key: {}", fingerprint(id));
+                logger.info("Configuration not found for QR-code key: {}", CryptoUtil.fingerprint(id));
             }
 
             return javax.ws.rs.core.Response.ok().build();
@@ -302,24 +301,6 @@ public class QRCodeResource {
 
         logger.info("Finished digesting the application file: {}. Hash: {}", apkUrl, sha256);
         return sha256;
-    }
-
-    /**
-     * <p>Returns the first 8 characters of the SHA-256 digest of the given value as a stable, non-reversible
-     * identifier. A QR-code key is a bearer secret and must never appear in the log, but this fingerprint lets
-     * support correlate a request to the key without exposing it.</p>
-     */
-    private static String fingerprint(String id) {
-        if (id == null) {
-            return "null";
-        }
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(id.getBytes(StandardCharsets.UTF_8));
-            return CryptoUtil.getHexString(hash).substring(0, 8).toLowerCase();
-        } catch (NoSuchAlgorithmException e) {
-            return "digest-unavailable";
-        }
     }
 
     private String generateExtrasBundle(String deviceID, String createOnDemand, Configuration configuration,
