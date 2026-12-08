@@ -229,7 +229,8 @@ public final class FileUtil {
     }
 
     /**
-     * <p>Moves the specified uploaded file to desired location related to specified customer account.</p>
+     * <p>Moves the specified uploaded file to desired location related to specified customer account.
+     * The target file name is determined from the tmp file name</p>
      *
      * @param customer a customer account which the file belongs to.
      * @param filesDirectory a directory which holds all the files maintained by the application.
@@ -239,6 +240,26 @@ public final class FileUtil {
      * @throws FileExistsException if file already exists in
      */
     public static File moveFile(Customer customer, String filesDirectory, String localPath, String tmpFilePath) {
+        return moveFile(customer, filesDirectory, localPath, tmpFilePath, null);
+    }
+
+    /**
+     * <p>Moves the specified uploaded file to desired location related to specified customer account.
+     * The target file name is explicitly specified</p>
+     *
+     * <p>{@code newName} is used as given: the caller applies {@link #adjustFileName(String)} before it stores
+     * the same name, so the stored path and the file on disk match. The result must stay under the customer
+     * directory, else this method returns {@code null}.</p>
+     *
+     * @param customer a customer account which the file belongs to.
+     * @param filesDirectory a directory which holds all the files maintained by the application.
+     * @param localPath an optional local path to move file to.
+     * @param tmpFilePath a path to a temorary file to be moved.
+     * @param newName target file name, or {@code null} to use the name recovered from {@code tmpFilePath}.
+     * @return a file referencing the moved file if operation was successful; <code>null</code> otherwise.
+     * @throws FileExistsException if file already exists in
+     */
+    public static File moveFile(Customer customer, String filesDirectory, String localPath, String tmpFilePath, String newName) {
         // The source must be a staged upload: a file in the upload temp directory of filesDirectory.
         String stagedRoot = uploadTempDirectoryPath(filesDirectory);
         if (stagedRoot.isEmpty()) {
@@ -249,7 +270,10 @@ public final class FileUtil {
             return null;
         }
         // The staged name is client-supplied; neutralize characters that are unsafe in URLs and routing.
-        String fileName = adjustFileName(getNameFromTmpPath(localFile.getPath()));
+        String fileName = newName != null ? newName : adjustFileName(getNameFromTmpPath(localFile.getPath()));
+        while (fileName.startsWith("/")) {
+            fileName = fileName.substring(1);
+        }
 
         File filesBase = new File(filesDirectory);
         File customerBase = resolveContainedFile(filesBase, nullToEmpty(customer.getFilesDir()));
@@ -336,6 +360,7 @@ public final class FileUtil {
     }
 
     public static String createFileUrl(String baseUrl, String customerDir, String fileName) {
+        // TODO: Use files.directory from XML config!
         String url = baseUrl + "/files/";
         if (customerDir != null && !customerDir.equals("")) {
             url += customerDir + "/";
