@@ -315,8 +315,7 @@ public class UpdateResource {
         logger.info("Web app: " + entry.getUrl());
 
         // Check if the file is downloaded
-        File file = new File(filesDirectory, getFileNameFromUrl(entry.getUrl()));
-        entry.setDownloaded(file.exists());
+        entry.setDownloaded(findCachedFile(new File(filesDirectory), entry.getUrl()) != null);
 
         entry.setName("Web panel");
 
@@ -389,8 +388,7 @@ public class UpdateResource {
         entry.setUrl(entry.getUrl().replace("LAUNCHER_SUFFIX", parts[2]));
         logger.info("Launcher APK: " + entry.getUrl());
 
-        File file = new File(filesDirectory, getFileNameFromUrl(entry.getUrl()));
-        entry.setDownloaded(file.exists());
+        entry.setDownloaded(findCachedFile(new File(filesDirectory), entry.getUrl()) != null);
     }
 
     private boolean processMobileAppEntry(UpdateEntry entry) {
@@ -413,8 +411,7 @@ public class UpdateResource {
         }
         entry.setCurrentVersion(installedVersion.getVersion());
 
-        File file = new File(filesDirectory, getFileNameFromUrl(entry.getUrl()));
-        entry.setDownloaded(file.exists());
+        entry.setDownloaded(findCachedFile(new File(filesDirectory), entry.getUrl()) != null);
 
         entry.setName(appList.get(0).getName());
 
@@ -435,8 +432,42 @@ public class UpdateResource {
         return result;
     }
 
-    private String getFileNameFromUrl(String url) {
-        int pos = url.lastIndexOf('/');
-        return url.substring(pos + 1);
+    /**
+     * <p>Name of the update-cache file for {@code url}: the last URL segment, adjusted by
+     * {@link FileUtil#adjustFileName(String)} so it holds no character that is unsafe in URLs and
+     * routing (for example {@code ;}, the path-parameter separator). New files get this name.</p>
+     */
+    static String getFileNameFromUrl(String url) {
+        return FileUtil.adjustFileName(getRawFileNameFromUrl(url));
+    }
+
+    private static String getRawFileNameFromUrl(String url) {
+        return url.substring(url.lastIndexOf('/') + 1);
+    }
+
+    /**
+     * <p>Finds the update-cache file for {@code url} in {@code filesDir}. The adjusted name
+     * ({@link #getFileNameFromUrl(String)}) comes first. When no file has that name, the raw last URL
+     * segment comes next, because earlier versions saved files under that name. A raw name that holds
+     * {@code /}, {@code \} or {@code ..}, or is absolute, is not looked up. Both lookups must stay
+     * inside {@code filesDir}. This method does not rename or delete files.</p>
+     *
+     * @return the existing file, or {@code null} if there is none.
+     */
+    static File findCachedFile(File filesDir, String url) {
+        File adjusted = FileUtil.resolveContainedChild(filesDir, getFileNameFromUrl(url));
+        if (adjusted != null && adjusted.isFile()) {
+            return adjusted;
+        }
+        String rawName = getRawFileNameFromUrl(url);
+        if (rawName.indexOf('/') >= 0 || rawName.indexOf('\\') >= 0 || rawName.contains("..")
+                || new File(rawName).isAbsolute()) {
+            return null;
+        }
+        File raw = FileUtil.resolveContainedChild(filesDir, rawName);
+        if (raw != null && raw.isFile()) {
+            return raw;
+        }
+        return null;
     }
 }

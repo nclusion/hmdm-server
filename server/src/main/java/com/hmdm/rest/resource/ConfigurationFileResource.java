@@ -186,7 +186,8 @@ public class ConfigurationFileResource {
         // it to UTF_8 and enable non-ASCII characters
         // https://stackoverflow.com/questions/50582435/jersey-filename-encoded
         String fileName = new String(uploadedName.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
-        return FileUtil.resolveContainedChild(customerFilesDirectory, fileName);
+        // Neutralize characters that are unsafe in URLs and routing (for example ';' as path-parameter separator).
+        return FileUtil.resolveContainedChild(customerFilesDirectory, FileUtil.adjustFileName(fileName));
     }
 
 }

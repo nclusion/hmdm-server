@@ -162,4 +162,22 @@ public class CryptoUtil {
 
         return sb.toString();
     }
+
+    /**
+     * <p>Returns the first 8 characters of the SHA-256 digest of the given value as a stable, non-reversible
+     * identifier. A QR-code key is a bearer secret and must never appear in the log, but this fingerprint lets
+     * support correlate a request to the key without exposing it.</p>
+     */
+    public static String fingerprint(String id) {
+        if (id == null) {
+            return "null";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(id.getBytes(StandardCharsets.UTF_8));
+            return getHexString(hash).substring(0, 8).toLowerCase();
+        } catch (NoSuchAlgorithmException e) {
+            return "digest-unavailable";
+        }
+    }
 }

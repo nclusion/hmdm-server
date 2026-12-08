@@ -65,6 +65,7 @@ public final class FileUtil {
                 .replace(' ', '_')
                 .replace('+', '_')          // Not valid in URL
                 .replace('%', '_')          // Not valid in URL
+                .replace(";", "_")          // Path-parameter separator in URL routing; must never be stored in a name
                 .replace("(", "")           // These characters are used by Windows when a file is downloaded twice
                 .replace(")", "");
     }
@@ -247,7 +248,8 @@ public final class FileUtil {
         if (localFile == null || !localFile.isFile()) {
             return null;
         }
-        String fileName = getNameFromTmpPath(localFile.getPath());
+        // The staged name is client-supplied; neutralize characters that are unsafe in URLs and routing.
+        String fileName = adjustFileName(getNameFromTmpPath(localFile.getPath()));
 
         File filesBase = new File(filesDirectory);
         File customerBase = resolveContainedFile(filesBase, nullToEmpty(customer.getFilesDir()));
@@ -256,7 +258,7 @@ public final class FileUtil {
         }
 
         File file;
-        String relativeLocal = normalizeRelativeChild(localPath);
+        String relativeLocal = normalizeRelativeChild(localPath == null ? null : adjustFileName(localPath));
         if (relativeLocal.isEmpty()) {
             file = resolveContainedChild(customerBase, fileName);
         } else {

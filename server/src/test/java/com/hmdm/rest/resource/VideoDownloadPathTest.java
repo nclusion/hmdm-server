@@ -112,4 +112,16 @@ public class VideoDownloadPathTest {
     public void literalTraversalIsRejected() throws Exception {
         assertNull(VideosResource.resolveVideoFile(videoDir, "../x"));
     }
+
+    @Test
+    public void semicolonNameIsReplaced() {
+        // A semicolon is a path-parameter separator in URL routing, so the stored name must not keep it.
+        assertEquals("my_video.mp4", VideosResource.videoFileName("my;video.mp4"));
+    }
+
+    @Test
+    public void semicolonInPathSegmentIsReplaced() {
+        assertEquals("my_video.mp4", VideosResource.videoFileName("videos/my;video.mp4"));
+        assertEquals("my_video.mp4", VideosResource.videoFileName("C:\\Videos\\my;video.mp4"));
+    }
 }

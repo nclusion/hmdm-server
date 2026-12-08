@@ -125,14 +125,14 @@ public class QRCodeResource {
                                                     @QueryParam("useId") @ApiParam("Which parameter to use as a device ID") String useId,
                                                     @QueryParam("group") @ApiParam("Groups to assign when creating a device") List<String> groups,
                                                     @Context HttpServletRequest req) {
-        logger.info("Generating JSON for configuration key: {}", id);
+        logger.info("Generating JSON for configuration key: {}", CryptoUtil.fingerprint(id));
         try {
             Configuration configuration = this.unsecureDAO.getConfigurationByQRCodeKey(id);
             if (configuration != null) {
                 String res = generateExtrasBundle(deviceID, createOnDemand, configuration, groups, useId, req.getContextPath());
                 return javax.ws.rs.core.Response.ok(res).build();
             } else {
-                logger.error("Configuration not found for key: {}", id);
+                logger.error("Configuration not found for key: {}", CryptoUtil.fingerprint(id));
                 return javax.ws.rs.core.Response.serverError().build();
             }
 
@@ -168,7 +168,7 @@ public class QRCodeResource {
                                                     @QueryParam("useId") @ApiParam("Which parameter to use as a device ID") String useId,
                                                     @QueryParam("group") @ApiParam("Groups to assign when creating a device") List<String> groups,
                                                     @Context HttpServletRequest req) {
-        logger.info("Generating QR-code image for configuration key: {}", id);
+        logger.info("Generating QR-code image for configuration key: {}", CryptoUtil.fingerprint(id));
         try {
             Configuration configuration = this.unsecureDAO.getConfigurationByQRCodeKey(id);
             if (configuration != null) {
@@ -247,13 +247,13 @@ public class QRCodeResource {
                                 .header( "Content-Type", "image/png" ).build();
 
                     } else {
-                        logger.info("Main app for configuration for QR-code key {} does not have URL set", id);
+                        logger.info("Main app for configuration {} does not have a URL set", configuration.getId());
                     }
                 } else {
-                    logger.info("Configuration for QR-code key {} does not have a main app set", id);
+                    logger.info("Configuration {} does not have a main app set", configuration.getId());
                 }
             } else {
-                logger.info("Configuration not found for QR-code key: {}", id);
+                logger.info("Configuration not found for QR-code key: {}", CryptoUtil.fingerprint(id));
             }
 
             return javax.ws.rs.core.Response.ok().build();

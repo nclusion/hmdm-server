@@ -66,4 +66,12 @@ public class ConfigurationFileUploadPathTest {
         File accented = ConfigurationFileResource.configFileTarget(customerDir, sent);
         assertEquals(new File(customerDir, "café.txt").getCanonicalFile(), resolvedFile(accented));
     }
+
+    @Test
+    public void configFileSemicolonNameIsReplaced() throws Exception {
+        File customerDir = temporaryFolder.newFolder("files", "cust-semi");
+        // A semicolon is a path-parameter separator in URL routing, so the stored name must not keep it.
+        File target = ConfigurationFileResource.configFileTarget(customerDir, "my;config.txt");
+        assertEquals(new File(customerDir, "my_config.txt").getCanonicalFile(), resolvedFile(target));
+    }
 }
