@@ -384,6 +384,11 @@ public class SyncResource {
             data.setScheduleAppUpdate(true);
             data.setAppUpdateFrom(configuration.getAppUpdateFrom());
             data.setAppUpdateTo(configuration.getAppUpdateTo());
+            if (configuration.getAppUpdateFrom2() != null && !configuration.getAppUpdateFrom2().trim().isEmpty()
+                    && configuration.getAppUpdateTo2() != null && !configuration.getAppUpdateTo2().trim().isEmpty()) {
+                data.setAppUpdateFrom2(configuration.getAppUpdateFrom2().trim());
+                data.setAppUpdateTo2(configuration.getAppUpdateTo2().trim());
+            }
         }
         data.setDownloadUpdates(configuration.getDownloadUpdates().getTransmittedValue());
         data.setPasswordMode(configuration.getPasswordMode());

@@ -225,6 +225,14 @@ public class SyncResponse implements Serializable, SyncResponseInt {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String appUpdateTo;
 
+    @ApiModelProperty(value = "A start time for optional second app update period formatted as HH:MM.")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String appUpdateFrom2;
+
+    @ApiModelProperty(value = "A finish time for optional second app update period formatted as HH:MM.")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String appUpdateTo2;
+
     @ApiModelProperty("Limitations of downloading updates")
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String downloadUpdates;
@@ -567,6 +575,24 @@ public class SyncResponse implements Serializable, SyncResponseInt {
 
     public void setAppUpdateTo(String appUpdateTo) {
         this.appUpdateTo = appUpdateTo;
+    }
+
+    @Override
+    public String getAppUpdateFrom2() {
+        return appUpdateFrom2;
+    }
+
+    public void setAppUpdateFrom2(String appUpdateFrom2) {
+        this.appUpdateFrom2 = appUpdateFrom2;
+    }
+
+    @Override
+    public String getAppUpdateTo2() {
+        return appUpdateTo2;
+    }
+
+    public void setAppUpdateTo2(String appUpdateTo2) {
+        this.appUpdateTo2 = appUpdateTo2;
     }
 
     @Override
