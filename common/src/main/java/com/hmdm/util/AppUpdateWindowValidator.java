@@ -107,6 +107,11 @@ public final class AppUpdateWindowValidator {
         int s2 = parseMinutes(from2);
         int e2 = parseMinutes(to2);
 
+        if (s1 < 0 || s1 >= MINUTES_PER_DAY || e1 < 0 || e1 >= MINUTES_PER_DAY
+                || s2 < 0 || s2 >= MINUTES_PER_DAY || e2 < 0 || e2 >= MINUTES_PER_DAY) {
+            return Optional.of(ERROR_FORMAT);
+        }
+
         if (s1 == e1 || s2 == e2) {
             return Optional.of(ERROR_SAME_TIME);
         }
@@ -143,6 +148,9 @@ public final class AppUpdateWindowValidator {
     private static int parseMinutes(String value) {
         int hours = Integer.parseInt(value.substring(0, 2));
         int minutes = Integer.parseInt(value.substring(3, 5));
+        if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+            throw new IllegalArgumentException("Invalid HH:mm time: " + value);
+        }
         return hours * 60 + minutes;
     }
 }
