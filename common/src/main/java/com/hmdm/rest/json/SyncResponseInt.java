@@ -89,6 +89,10 @@ public interface SyncResponseInt {
 
     String getAppUpdateTo();
 
+    String getAppUpdateFrom2();
+
+    String getAppUpdateTo2();
+
     String getDownloadUpdates();
 
     List<SyncApplicationSettingInt> getApplicationSettings();

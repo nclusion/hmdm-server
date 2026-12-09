@@ -121,6 +121,8 @@ public interface ConfigurationMapper {
             "scheduleAppUpdate=#{scheduleAppUpdate}, " +
             "appUpdateFrom=#{appUpdateFrom}, " +
             "appUpdateTo=#{appUpdateTo}, " +
+            "appUpdateFrom2=#{appUpdateFrom2}, " +
+            "appUpdateTo2=#{appUpdateTo2}, " +
             "downloadUpdates=#{downloadUpdates}, " +
             "defaultFilePath=#{defaultFilePath} " +
             "WHERE id=#{id}"})
