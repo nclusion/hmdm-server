@@ -561,7 +561,8 @@ public class FilesResource {
             File uploadFile = FileUtil.createTempFile(this.filesDirectory, adjustedFileName);
             if (!FileUtil.writeToFile(uploadedInputStream, uploadFile)) {
                 uploadFile.delete();
-                logger.error("Failed to write uploaded file to {}", uploadFile.getAbsolutePath());
+                // The upload path holds the client's file name, so the log names only the user.
+                logger.error("Failed to write an uploaded file for user {}", SecurityContext.get().getCurrentUserName());
                 return Response.INTERNAL_ERROR();
             }
 
@@ -643,7 +644,10 @@ public class FilesResource {
 
             return Response.OK(result);
         } catch (Exception e) {
-            logger.error("Unexpected error when handling file upload", e);
+            // The exception message can hold the upload path. Log the type and the stack frames without the message.
+            Exception withoutMessage = new Exception(e.getClass().getName());
+            withoutMessage.setStackTrace(e.getStackTrace());
+            logger.error("Unexpected error when handling file upload", withoutMessage);
             return Response.ERROR();
         }
     }

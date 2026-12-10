@@ -65,14 +65,14 @@ public class FileMigrateTask implements Runnable {
                 Configuration configuration = unsecureDAO.getConfigurationById(cf.getConfigurationId());
                 if (configuration == null) {
                     // Corrupted record?
-                    logger.info("Configuration = null, deleting");
+                    logger.info("Config file id=" + cf.getId() + ": configuration missing, deleting");
                     mapper.deleteConfigurationFile(cf.getId());
                     return;
                 }
                 Customer customer = unsecureDAO.getCustomerByIdUnsecure(configuration.getCustomerId());
                 if (customer == null) {
                     // Corrupted record?
-                    logger.info("Customer = null, deleting");
+                    logger.info("Config file id=" + cf.getId() + ": customer missing, deleting");
                     mapper.deleteConfigurationFile(cf.getId());
                     return;
                 }
@@ -84,7 +84,7 @@ public class FileMigrateTask implements Runnable {
                     UploadedFile file = uploadedFileMapper.findById(cf.getFileId());
                     if (file == null) {
                         // Corrupted record, remove it
-                        logger.info("File = null (id=" + cf.getFileId() + "), deleting");
+                        logger.info("Config file id=" + cf.getId() + ": uploaded file row missing (fileId=" + cf.getFileId() + "), deleting");
                         mapper.deleteConfigurationFile(cf.getId());
                         return;
                     }

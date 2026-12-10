@@ -149,7 +149,6 @@ public class DownloadFilesServlet extends HttpServlet {
                 log.warn("Failed to send a file: " + e.getClass().getSimpleName());
             }
         } else {
-            System.out.println("Not found: " + file.getAbsolutePath());
             resp.sendError(404);
         }
 

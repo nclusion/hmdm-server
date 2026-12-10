@@ -49,6 +49,9 @@ public class FileMigrateTaskPathTest {
     private File customerDir;
     private File outside;
     private Customer customer;
+    private boolean configurationMissing;
+    private boolean customerMissing;
+    private boolean uploadedFileMissing;
     private final List<String> calls = Collections.synchronizedList(new ArrayList<String>());
 
     @Before
@@ -99,6 +102,28 @@ public class FileMigrateTaskPathTest {
     }
 
     @Test
+    public void namesTheRowIdWhenItDeletesARowWithNoConfiguration() {
+        configurationMissing = true;
+
+        assertEquals("Config file id=3: configuration missing, deleting", deleteLine(row("a.txt")));
+    }
+
+    @Test
+    public void namesTheRowIdWhenItDeletesARowWithNoCustomer() {
+        customerMissing = true;
+
+        assertEquals("Config file id=3: customer missing, deleting", deleteLine(row("a.txt")));
+    }
+
+    @Test
+    public void namesTheRowIdWhenItDeletesARowWithNoUploadedFile() {
+        uploadedFileMissing = true;
+
+        assertEquals("Config file id=3: uploaded file row missing (fileId=" + UPLOADED_FILE_ID + "), deleting",
+                deleteLine(row("a.txt")));
+    }
+
+    @Test
     public void leavesARowWhosePathClimbsOut() {
         run(row("../../outside/secret.txt"));
 
@@ -129,6 +154,19 @@ public class FileMigrateTaskPathTest {
         run(row("secret.txt"));
 
         assertEquals(Collections.emptyList(), calls);
+    }
+
+    private String deleteLine(ConfigurationFile row) {
+        Logger taskLogger = Logger.getLogger(FileMigrateTask.class.getName());
+        CapturingAppender appender = new CapturingAppender();
+        taskLogger.addAppender(appender);
+        try {
+            run(row);
+        } finally {
+            taskLogger.removeAppender(appender);
+        }
+        assertEquals(asList("configurationFile.delete"), calls);
+        return appender.lines.stream().filter(l -> l.contains("deleting")).findFirst().orElse("");
     }
 
     private ConfigurationFile row(String filePath) {
@@ -162,6 +200,9 @@ public class FileMigrateTaskPathTest {
         UploadedFileMapper uploadedFileMapper = proxy(UploadedFileMapper.class, (method, args) -> {
             switch (method) {
                 case "findById":
+                    if (uploadedFileMissing) {
+                        return null;
+                    }
                     UploadedFile file = new UploadedFile();
                     file.setId(UPLOADED_FILE_ID);
                     file.setCustomerId(CUSTOMER_ID);
@@ -185,6 +226,9 @@ public class FileMigrateTaskPathTest {
 
             @Override
             public Configuration getConfigurationById(Integer id) {
+                if (configurationMissing) {
+                    return null;
+                }
                 Configuration configuration = new Configuration();
                 configuration.setId(id);
                 configuration.setCustomerId(CUSTOMER_ID);
@@ -193,7 +237,7 @@ public class FileMigrateTaskPathTest {
 
             @Override
             public Customer getCustomerByIdUnsecure(Integer id) {
-                return customer;
+                return customerMissing ? null : customer;
             }
 
             @Override
