@@ -71,6 +71,10 @@ public class Configuration implements CustomerData, Serializable {
     private String appUpdateFrom;
     @ApiModelProperty(value = "An end time for system update period formatted as HH:MM.")
     private String appUpdateTo;
+    @ApiModelProperty(value = "A start time for optional second app update period formatted as HH:MM.")
+    private String appUpdateFrom2;
+    @ApiModelProperty(value = "An end time for optional second app update period formatted as HH:MM.")
+    private String appUpdateTo2;
     @ApiModelProperty("Limits downloading updates")
     private DownloadUpdatesType downloadUpdates = DownloadUpdatesType.UNLIMITED;
 
@@ -610,6 +614,22 @@ public class Configuration implements CustomerData, Serializable {
         this.appUpdateTo = appUpdateTo;
     }
 
+    public String getAppUpdateFrom2() {
+        return appUpdateFrom2;
+    }
+
+    public void setAppUpdateFrom2(String appUpdateFrom2) {
+        this.appUpdateFrom2 = appUpdateFrom2;
+    }
+
+    public String getAppUpdateTo2() {
+        return appUpdateTo2;
+    }
+
+    public void setAppUpdateTo2(String appUpdateTo2) {
+        this.appUpdateTo2 = appUpdateTo2;
+    }
+
     public DownloadUpdatesType getDownloadUpdates() {
         return downloadUpdates;
     }
@@ -878,6 +898,8 @@ public class Configuration implements CustomerData, Serializable {
         copy.setScheduleAppUpdate(isScheduleAppUpdate());
         copy.setAppUpdateFrom(getAppUpdateFrom());
         copy.setAppUpdateTo(getAppUpdateTo());
+        copy.setAppUpdateFrom2(getAppUpdateFrom2());
+        copy.setAppUpdateTo2(getAppUpdateTo2());
         copy.setDownloadUpdates(getDownloadUpdates());
 
         copy.setMainAppId(getMainAppId());

@@ -24,21 +24,21 @@
 <log4j:configuration xmlns:log4j="http://jakarta.apache.org/log4j/" debug="false">
 
     <appender name="stdout" class="org.apache.log4j.ConsoleAppender">
-        <layout class="org.apache.log4j.PatternLayout">
+        <layout class="com.hmdm.util.logging.LineBreakEscapingPatternLayout">
             <param name="ConversionPattern" value="%d{yyyy-MM-dd HH:mm:ss} [%p] %-10c : %m%n"/>
         </layout>
     </appender>
 
     <appender name="main-log-file" class="org.apache.log4j.DailyRollingFileAppender">
         <param name="file" value="_BASE_DIRECTORY_/logs/hmdm.log"/>
-        <layout class="org.apache.log4j.PatternLayout">
+        <layout class="com.hmdm.util.logging.LineBreakEscapingPatternLayout">
             <param name="ConversionPattern" value="%d{yyyy.MM.dd HH:mm:ss,SSS} %-5p  %m%n"/>
         </layout>
     </appender>
 
     <appender name="audit-file" class="org.apache.log4j.DailyRollingFileAppender">
         <param name="file" value="_BASE_DIRECTORY_/logs/audit.log"/>
-        <layout class="org.apache.log4j.PatternLayout">
+        <layout class="com.hmdm.util.logging.LineBreakEscapingPatternLayout">
             <param name="ConversionPattern" value="%d{yyyy.MM.dd HH:mm:ss,SSS} %-5p  %m%n"/>
         </layout>
     </appender>

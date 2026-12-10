@@ -70,4 +70,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="08.12.26-12:00" author="nclusion" context="common">
+        <comment>Add optional second app update window columns to configurations (APP-554)</comment>
+        <sql>
+            ALTER TABLE configurations ADD COLUMN IF NOT EXISTS appUpdateFrom2 VARCHAR(10);
+            ALTER TABLE configurations ADD COLUMN IF NOT EXISTS appUpdateTo2 VARCHAR(10);
+        </sql>
+        <rollback>
+            ALTER TABLE configurations DROP COLUMN IF EXISTS appUpdateFrom2;
+            ALTER TABLE configurations DROP COLUMN IF EXISTS appUpdateTo2;
+        </rollback>
+    </changeSet>
+
 </databaseChangeLog>

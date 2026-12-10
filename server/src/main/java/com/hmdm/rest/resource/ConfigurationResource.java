@@ -33,6 +33,7 @@ import com.hmdm.persistence.domain.*;
 import com.hmdm.rest.json.LookupItem;
 import com.hmdm.rest.json.UpgradeConfigurationApplicationRequest;
 import com.hmdm.security.SecurityContext;
+import com.hmdm.util.AppUpdateWindowValidator;
 import com.hmdm.util.FileUtil;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
@@ -43,6 +44,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Api(tags = {"Configuration"}, authorizations = {@Authorization("Bearer Token")})
@@ -183,11 +185,16 @@ public class ConfigurationResource {
             if (dbConfiguration != null && !dbConfiguration.getId().equals(id)) {
                 return Response.DUPLICATE_ENTITY("error.duplicate.configuration");
             } else {
+                if (id == null && !SecurityContext.get().hasPermission("add_config")) {
+                    log.error("Unauthorized attempt to create the configuration " + configuration.getId());
+                    return Response.PERMISSION_DENIED();
+                }
+                AppUpdateWindowValidator.normalize(configuration);
+                Optional<String> appUpdateWindowError = AppUpdateWindowValidator.validate(configuration);
+                if (appUpdateWindowError.isPresent()) {
+                    return Response.ERROR(appUpdateWindowError.get());
+                }
                 if (id == null) {
-                    if (!SecurityContext.get().hasPermission("add_config")) {
-                        log.error("Unauthorized attempt to create the configuration " + configuration.getId());
-                        return Response.PERMISSION_DENIED();
-                    }
                     configuration.setDisableLocation(false);        // Not used but shouldn't be NULL
                     this.configurationDAO.insertConfiguration(configuration);
                     User user = SecurityContext.get().getCurrentUser().get();

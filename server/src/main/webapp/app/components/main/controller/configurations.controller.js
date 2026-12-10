@@ -675,19 +675,25 @@ angular.module('headwind-kiosk')
 
             $scope.save = function (doClose) {
                 $scope.errorMessage = '';
+                $scope.successMessage = null;
                 $scope.saved = false;
 
                 if (!$scope.configuration.pushOptions) {
                     $scope.errorMessage = localization.localize('error.empty.push.options');
+                    $window.scrollTo(0, 0);
                 } else if (!$scope.configuration.name) {
                     $scope.errorMessage = localization.localize('error.empty.configuration.name');
+                    $window.scrollTo(0, 0);
                 } else if (!$scope.configuration.password) {
                     $scope.errorMessage = localization.localize('error.empty.configuration.password');
+                    $window.scrollTo(0, 0);
                 } else if ($scope.configuration.kioskMode && (!contentAppSelected)) {
                     $scope.errorMessage = localization.localize('error.empty.configuration.contentApp');
+                    $window.scrollTo(0, 0);
                 } else if (bConfigurationWasLost) {
                     $scope.errorMessage = localization.localize('error.invalid.configuration.mainApp');
-                } {
+                    $window.scrollTo(0, 0);
+                } else {
                     var request = {};
 
                     for (var prop in $scope.configuration) {
@@ -704,6 +710,7 @@ angular.module('headwind-kiosk')
 
                         if (apps.length === 0) {
                             $scope.errorMessage = localization.localize('error.invalid.configuration.mainApp');
+                            $window.scrollTo(0, 0);
                             return;
                         }
 
@@ -720,6 +727,7 @@ angular.module('headwind-kiosk')
 
                         if (apps.length === 0) {
                             $scope.errorMessage = localization.localize('error.invalid.configuration.contentApp');
+                            $window.scrollTo(0, 0);
                             return;
                         }
 
@@ -737,12 +745,27 @@ angular.module('headwind-kiosk')
                     request.type = $scope.isTypical ? 1 : 0;
 
                     if ($scope.configuration.systemUpdateType === 2) {
-                        request.systemUpdateFrom = pad($scope.dates.systemUpdateFrom.getHours(), 2) + ':' + pad($scope.dates.systemUpdateFrom.getMinutes(), 2);
-                        request.systemUpdateTo = pad($scope.dates.systemUpdateTo.getHours(), 2) + ':' + pad($scope.dates.systemUpdateTo.getMinutes(), 2);
+                        request.systemUpdateFrom = formatTime($scope.dates.systemUpdateFrom);
+                        request.systemUpdateTo = formatTime($scope.dates.systemUpdateTo);
                     }
 
-                    request.appUpdateFrom = pad($scope.dates.appUpdateFrom.getHours(), 2) + ':' + pad($scope.dates.appUpdateFrom.getMinutes(), 2);
-                    request.appUpdateTo = pad($scope.dates.appUpdateTo.getHours(), 2) + ':' + pad($scope.dates.appUpdateTo.getMinutes(), 2);
+                    request.appUpdateFrom = formatTime($scope.dates.appUpdateFrom);
+                    request.appUpdateTo = formatTime($scope.dates.appUpdateTo);
+
+                    if ($scope.configuration.scheduleAppUpdate && $scope.secondAppUpdateWindow.enabled) {
+                        var appUpdateFrom2 = formatTime($scope.dates.appUpdateFrom2);
+                        var appUpdateTo2 = formatTime($scope.dates.appUpdateTo2);
+                        if (!request.appUpdateFrom || !request.appUpdateTo || !appUpdateFrom2 || !appUpdateTo2) {
+                            $scope.errorMessage = localization.localize('error.app.update.window2.incomplete');
+                            $window.scrollTo(0, 0);
+                            return;
+                        }
+                        request.appUpdateFrom2 = appUpdateFrom2;
+                        request.appUpdateTo2 = appUpdateTo2;
+                    } else {
+                        request.appUpdateFrom2 = null;
+                        request.appUpdateTo2 = null;
+                    }
 
                     if ($scope.configuration.passwordMode == 'any') {
                         request.passwordMode = null;
@@ -775,6 +798,7 @@ angular.module('headwind-kiosk')
                             } else {
                                 $scope.successMessage = localization.localize('success.configuration.saved');
                                 $scope.configuration = response.data;
+                                syncUpdateWindowTimes(response.data);
 
                                 if ($scope.configuration.timeZone === null) {
                                     $scope.configuration.timeZoneMode = 'default';
@@ -797,9 +821,11 @@ angular.module('headwind-kiosk')
                             }
                         } else {
                             $scope.errorMessage = localization.localize(response.message);
+                            $window.scrollTo(0, 0);
                         }
                     }, function () {
                         $scope.errorMessage = localization.localize('error.request.failure');
+                        $window.scrollTo(0, 0);
                     });
                 }
             };
@@ -1225,6 +1251,67 @@ angular.module('headwind-kiosk')
                 return s;
             }
 
+            function createTimeDate(hours, minutes) {
+                var date = new Date();
+                date.setHours(hours);
+                date.setMinutes(minutes);
+                date.setSeconds(0);
+                date.setMilliseconds(0);
+                return date;
+            }
+
+            function parseTimeDate(time, defaultHours, defaultMinutes) {
+                var date = createTimeDate(defaultHours, defaultMinutes);
+                if (time) {
+                    var pos = time.indexOf(':');
+                    if (pos > -1) {
+                        var hours = parseInt(time.substring(0, pos), 10);
+                        var minutes = parseInt(time.substring(pos + 1), 10);
+                        if (!isNaN(hours) && !isNaN(minutes)) {
+                            date.setHours(hours);
+                            date.setMinutes(minutes);
+                        }
+                    }
+                }
+                return date;
+            }
+
+            function formatTime(date) {
+                if (!date || isNaN(date.getTime())) {
+                    return null;
+                }
+                return pad(date.getHours(), 2) + ':' + pad(date.getMinutes(), 2);
+            }
+
+            function syncUpdateWindowTimes(data) {
+                try {
+                    var useSystemUpdateTimes = data && data.systemUpdateType === 2;
+                    $scope.dates.systemUpdateFrom = parseTimeDate(useSystemUpdateTimes ? data.systemUpdateFrom : null, 1, 0);
+                    $scope.dates.systemUpdateTo = parseTimeDate(useSystemUpdateTimes ? data.systemUpdateTo : null, 5, 59);
+                } catch (e) {
+                    console.error('Failed to parse system update times from server', e);
+                    $scope.dates.systemUpdateFrom = createTimeDate(1, 0);
+                    $scope.dates.systemUpdateTo = createTimeDate(5, 59);
+                }
+
+                try {
+                    $scope.dates.appUpdateFrom = parseTimeDate(data ? data.appUpdateFrom : null, 1, 0);
+                    $scope.dates.appUpdateTo = parseTimeDate(data ? data.appUpdateTo : null, 5, 59);
+
+                    var hasSecondWindow = !!(data && data.scheduleAppUpdate && data.appUpdateFrom2 && data.appUpdateTo2);
+                    $scope.secondAppUpdateWindow.enabled = hasSecondWindow;
+                    $scope.dates.appUpdateFrom2 = parseTimeDate(hasSecondWindow ? data.appUpdateFrom2 : null, 15, 0);
+                    $scope.dates.appUpdateTo2 = parseTimeDate(hasSecondWindow ? data.appUpdateTo2 : null, 17, 0);
+                } catch (e) {
+                    console.error('Failed to parse app update times from server', e);
+                    $scope.dates.appUpdateFrom = createTimeDate(1, 0);
+                    $scope.dates.appUpdateTo = createTimeDate(5, 59);
+                    $scope.secondAppUpdateWindow.enabled = false;
+                    $scope.dates.appUpdateFrom2 = createTimeDate(15, 0);
+                    $scope.dates.appUpdateTo2 = createTimeDate(17, 0);
+                }
+            }
+
             // Entry point
             var configId = $stateParams.id;
             setTimeout(function () {
@@ -1266,15 +1353,32 @@ angular.module('headwind-kiosk')
                 $scope.showSystemApps = true;
             }
 
-            var d1 = new Date();
-            d1.setHours(01);
-            d1.setMinutes(0);
-
-            var d2 = new Date();
-            d2.setHours(05);
-            d2.setMinutes(59);
-
             $scope.dates = {};
+            $scope.secondAppUpdateWindow = {
+                enabled: false
+            };
+
+            $scope.scheduleAppUpdateChanged = function () {
+                if (!$scope.configuration.scheduleAppUpdate) {
+                    $scope.secondAppUpdateWindow.enabled = false;
+                    $scope.configuration.appUpdateFrom2 = null;
+                    $scope.configuration.appUpdateTo2 = null;
+                }
+            };
+
+            $scope.secondAppUpdateWindowToggled = function () {
+                if ($scope.secondAppUpdateWindow.enabled) {
+                    if (!$scope.configuration.appUpdateFrom2 && !$scope.configuration.appUpdateTo2) {
+                        $scope.dates.appUpdateFrom2 = createTimeDate(15, 0);
+                        $scope.dates.appUpdateTo2 = createTimeDate(17, 0);
+                    }
+                } else {
+                    $scope.configuration.appUpdateFrom2 = null;
+                    $scope.configuration.appUpdateTo2 = null;
+                }
+            };
+
+            syncUpdateWindowTimes(null);
 
             if (configId != 0) {
                 configurationService.getById({"id": configId}, function (response) {
@@ -1285,54 +1389,7 @@ angular.module('headwind-kiosk')
                         filterFiles();
                         updateMqttHint();
 
-                        if (response.data.systemUpdateType === 2) {
-                            try {
-                                if (response.data.systemUpdateFrom) {
-                                    var time = response.data.systemUpdateFrom;
-                                    var pos = time.indexOf(':');
-                                    if (pos > -1) {
-                                        d1.setHours(parseInt(time.substring(0, pos)));
-                                        d1.setMinutes(parseInt(time.substring(pos + 1)));
-                                    }
-                                }
-                                if (response.data.systemUpdateTo) {
-                                    var time = response.data.systemUpdateTo;
-                                    var pos = time.indexOf(':');
-                                    if (pos > -1) {
-                                        d2.setHours(parseInt(time.substring(0, pos)));
-                                        d2.setMinutes(parseInt(time.substring(pos + 1)));
-                                    }
-                                }
-                            } catch (e) {
-                                console.error('Failed to parse system update times from server', e);
-                            }
-                        }
-
-                        $scope.dates.systemUpdateFrom = d1;
-                        $scope.dates.systemUpdateTo = d2;
-
-                        try {
-                            if (response.data.appUpdateFrom) {
-                                var time = response.data.appUpdateFrom;
-                                var pos = time.indexOf(':');
-                                if (pos > -1) {
-                                    d1.setHours(parseInt(time.substring(0, pos)));
-                                    d1.setMinutes(parseInt(time.substring(pos + 1)));
-                                }
-                            }
-                            if (response.data.appUpdateTo) {
-                                var time = response.data.appUpdateTo;
-                                var pos = time.indexOf(':');
-                                if (pos > -1) {
-                                    d2.setHours(parseInt(time.substring(0, pos)));
-                                    d2.setMinutes(parseInt(time.substring(pos + 1)));
-                                }
-                            }
-                        } catch (e) {
-                            console.error('Failed to parse system update times from server', e);
-                        }
-                        $scope.dates.appUpdateFrom = d1;
-                        $scope.dates.appUpdateTo = d2;
+                        syncUpdateWindowTimes(response.data);
 
                         if ($scope.configuration.timeZone === null) {
                             $scope.configuration.timeZoneMode = 'default';
@@ -1344,10 +1401,6 @@ angular.module('headwind-kiosk')
                     }
                 });
             } else {
-                $scope.dates.systemUpdateFrom = d1;
-                $scope.dates.systemUpdateTo = d2;
-                $scope.dates.appUpdateFrom = d1;
-                $scope.dates.appUpdateTo = d2;
                 $scope.configuration.eventReceivingComponent = 'com.hmdm.launcher.AdminReceiver';
                 $scope.configuration.systemUpdateType = 0;
             }
