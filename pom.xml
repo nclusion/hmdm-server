@@ -171,7 +171,10 @@
         <dependency>
             <groupId>io.swagger</groupId>
             <artifactId>swagger-jersey2-jaxrs</artifactId>
-            <version>1.5.24</version>
+            <!-- swagger-core 1.5.24 calls BeanDescription.bindingsForBeanType(), which Jackson 2.18 no longer
+                 has, so the web app fails at start-up. swagger-project 1.6.16 builds against Jackson 2.19.0
+                 (its pom, property jackson-version). Keep Swagger in step with the Jackson version below. -->
+            <version>1.6.16</version>
         </dependency>
 
         <!-- https://mvnrepository.com/artifact/com.fasterxml.jackson.core/jackson-databind -->

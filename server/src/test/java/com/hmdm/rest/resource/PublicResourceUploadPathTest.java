@@ -87,7 +87,7 @@ public class PublicResourceUploadPathTest {
 
     private PublicResource newPublicResource(File files, Application[] inserted) {
         UnsecureDAO unsecureDAO = new UnsecureDAO(
-                null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 files.getAbsolutePath(), 1, "com.example.launcher") {
             @Override
             public Device getDeviceByNumber(String number) {

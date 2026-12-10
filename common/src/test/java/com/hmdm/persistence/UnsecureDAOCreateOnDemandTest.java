@@ -8,6 +8,7 @@ import com.hmdm.persistence.mapper.ConfigurationFileMapper;
 import com.hmdm.persistence.mapper.ConfigurationMapper;
 import com.hmdm.persistence.mapper.CustomerMapper;
 import com.hmdm.persistence.mapper.DeviceMapper;
+import com.hmdm.persistence.mapper.UploadedFileMapper;
 import com.hmdm.persistence.mapper.UserMapper;
 import com.hmdm.rest.json.DeviceCreateOptions;
 import org.junit.Assert;
@@ -53,6 +54,7 @@ public class UnsecureDAOCreateOnDemandTest {
                 configurationMapper.proxy,
                 new Stub<>(CommonMapper.class).proxy,
                 new Stub<>(ApplicationMapper.class).proxy,
+                new Stub<>(UploadedFileMapper.class).proxy,
                 null,
                 null,
                 null,

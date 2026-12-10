@@ -423,6 +423,7 @@ public class SyncResource {
         data.setKioskSystemInfo(configuration.getKioskSystemInfo() != null && configuration.getKioskSystemInfo() ? true : null);
         data.setKioskKeyguard(configuration.getKioskKeyguard() != null && configuration.getKioskKeyguard() ? true : null);
         data.setKioskLockButtons(configuration.getKioskLockButtons() != null && configuration.getKioskLockButtons() ? true : null);
+        data.setKioskScreenOn(configuration.getKioskScreenOn() != null && configuration.getKioskScreenOn() ? true : null);
         data.setRestrictions(configuration.getRestrictions());
 
         if (settings != null) {
@@ -473,6 +474,18 @@ public class SyncResource {
                     }
                 }
         );
+        // Guard occasional empty entries to avoid failures on earlier versions of the launcher
+        configurationFiles.removeIf(file -> {
+            if (file.getDevicePath() == null) {
+                logger.warn("ConfigurationFile id " + file.getId() + ": devicePath=null, skipping for safety purposes");
+                return true;
+            }
+            if (!file.isRemove() && file.getUrl() == null) {
+                logger.warn("ConfigurationFile id " + file.getId() + ": url=null and not marked to remove, skipping for safety purposes");
+                return true;
+            }
+            return false;
+        });
 
         data.setFiles(configurationFiles.stream().map(SyncConfigurationFile::new).collect(Collectors.toList()));
 
