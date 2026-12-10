@@ -25,8 +25,9 @@
 --     skip: path leaves files directory   the fork guard leaves the row old-style; devices no longer get it
 --     move                                an external file, or a file to remove on the device: the task moves it
 --     check file on disk                  the task moves the row if disk_path is a regular file, else DELETES it
---     check by hand: path has a .. segment   as 'check file on disk', but the operating system resolves each '..'
---                                         only if the directory before it exists; disk_path is the path as built
+--     check by hand: path has a .. segment   the task can skip, move or DELETE the row: the operating system
+--                                         resolves each '..' only if the directory before it exists, so the
+--                                         result depends on the disk; disk_path is the path as built
 --
 -- The query follows no symbolic link. The task does: it also skips a path that a link takes out of
 -- files.directory, and it reads the file the link points to.
@@ -91,13 +92,16 @@ predicted AS (
                WHEN o.found_file IS NULL THEN 'delete: uploaded file row missing'
                WHEN o.multi_tenant AND o.files_dir IS NULL THEN 'stop: customer filesDir missing (task aborts)'
                WHEN o.file_path IS NULL THEN 'stop: filePath missing (task aborts)'
+               -- A path with a '..' segment: the task checks containment on the path that the operating system
+               -- resolves, and that path depends on which directories exist. The query cannot predict skip, move
+               -- or delete for such a row.
+               WHEN o.file_path ~ '(^|/)\.\.(/|$)' THEN 'check by hand: path has a .. segment'
                -- Contained: neither path starts with '..', and the whole path starts with the customer directory.
                WHEN d.stack[1] = '..' OR f.stack[1] = '..'
                     OR f.stack[1:cardinality(d.stack)] <> d.stack
                    THEN 'skip: path leaves files directory'
                WHEN o.remove THEN 'move'
                WHEN cardinality(f.stack) = cardinality(d.stack) THEN 'delete: path is the customer directory'
-               WHEN o.file_path ~ '(^|/)\.\.(/|$)' THEN 'check by hand: path has a .. segment'
                ELSE 'check file on disk'
            END AS predicted_action
     FROM old_rows o
@@ -169,13 +173,16 @@ predicted AS (
                WHEN o.found_file IS NULL THEN 'delete: uploaded file row missing'
                WHEN o.multi_tenant AND o.files_dir IS NULL THEN 'stop: customer filesDir missing (task aborts)'
                WHEN o.file_path IS NULL THEN 'stop: filePath missing (task aborts)'
+               -- A path with a '..' segment: the task checks containment on the path that the operating system
+               -- resolves, and that path depends on which directories exist. The query cannot predict skip, move
+               -- or delete for such a row.
+               WHEN o.file_path ~ '(^|/)\.\.(/|$)' THEN 'check by hand: path has a .. segment'
                -- Contained: neither path starts with '..', and the whole path starts with the customer directory.
                WHEN d.stack[1] = '..' OR f.stack[1] = '..'
                     OR f.stack[1:cardinality(d.stack)] <> d.stack
                    THEN 'skip: path leaves files directory'
                WHEN o.remove THEN 'move'
                WHEN cardinality(f.stack) = cardinality(d.stack) THEN 'delete: path is the customer directory'
-               WHEN o.file_path ~ '(^|/)\.\.(/|$)' THEN 'check by hand: path has a .. segment'
                ELSE 'check file on disk'
            END AS predicted_action
     FROM old_rows o

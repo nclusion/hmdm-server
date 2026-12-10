@@ -108,14 +108,15 @@ public class FileMigrateTask implements Runnable {
                             long millis = modificationTime.toMillis();
                             file.setUploadTime(millis);
                         } catch (IOException e) {
-                            e.printStackTrace();
-                            logger.info("Exception " + e.getMessage() + ", deleting");
+                            // The exception message holds the file path, so the log names only the row and the exception type.
+                            logger.warn("Config file id=" + cf.getId() + ": cannot read the file attributes ("
+                                    + e.getClass().getSimpleName() + "), deleting");
                             mapper.deleteConfigurationFile(cf.getId());
                             return;
                         }
                     } else if (!cf.isRemove()) {
                         // File is deleted, if it's not for removal, let's delete the corrupted record
-                        logger.info("File deleted, deleting");
+                        logger.info("Config file id=" + cf.getId() + ": file deleted, deleting");
                         mapper.deleteConfigurationFile(cf.getId());
                         return;
                     }
@@ -181,7 +182,10 @@ public class FileMigrateTask implements Runnable {
                 }
             });
         } catch (Exception e) {
-            e.printStackTrace();
+            // The exception message can hold a file path. Log the type and the stack frames without the message.
+            Exception withoutMessage = new Exception(e.getClass().getName());
+            withoutMessage.setStackTrace(e.getStackTrace());
+            logger.error("File migration stopped", withoutMessage);
         }
     }
 

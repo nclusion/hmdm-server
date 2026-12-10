@@ -189,7 +189,8 @@ public class FilesResource {
                     }
                     return Response.OK();
                 } catch (IOException e) {
-                    logger.error("Failed to delete file {}", dbFile.getId(), e);
+                    // The exception message holds the file path, so the log names only the record and the exception type.
+                    logger.error("Failed to delete file {}: {}", dbFile.getId(), e.getClass().getSimpleName());
                     return Response.ERROR("error.file.deletion");
                 }
             } else {
@@ -270,8 +271,8 @@ public class FilesResource {
                 logger.warn("File already exists, upload by user {}", SecurityContext.get().getCurrentUserName());
                 return Response.FILE_EXISTS();
             } catch (IOException e) {
-                logger.warn("While creating a file: {}", e.getMessage());
-                e.printStackTrace();
+                logger.warn("Failed to create a file for user {}: {}",
+                        SecurityContext.get().getCurrentUserName(), e.getClass().getSimpleName());
                 return Response.INTERNAL_ERROR();
             }
         }).orElse(Response.PERMISSION_DENIED());
@@ -359,7 +360,8 @@ public class FilesResource {
                         BasicFileAttributes attrs = Files.readAttributes(movedFile.toPath(), BasicFileAttributes.class);
                         uploadedFile.setUploadTime(attrs.lastModifiedTime().toMillis());
                     } catch (IOException e) {
-                        e.printStackTrace();
+                        logger.error("Failed to read the attributes of file {}: {}",
+                                dbFile.getId(), e.getClass().getSimpleName());
                         return Response.INTERNAL_ERROR();
                     }
                 } else if (rename) {
@@ -676,7 +678,10 @@ public class FilesResource {
                     InputStream input = new FileInputStream( file );
                     IOUtils.copy(input, output);
                     output.flush();
-                } catch ( Exception e ) { e.printStackTrace(); }
+                } catch ( Exception e ) {
+                    // The exception message can hold the file path, so the log names only the user and the exception type.
+                    logger.warn("Failed to send a file to user {}: {}", u.getLogin(), e.getClass().getSimpleName());
+                }
             } ).header( "Content-Disposition", contentDisposition ).build();
         }).orElse(javax.ws.rs.core.Response.status(403).build());
     }
@@ -720,7 +725,7 @@ public class FilesResource {
                 try {
                     relative = relativeDirectory(customerDir, file);
                 } catch (IOException e) {
-                    logger.error("Failed to resolve listed file path for {}", file.getAbsolutePath(), e);
+                    logger.error("Failed to resolve a listed file path: {}", e.getClass().getSimpleName());
                     return;
                 }
                 if (relative == null) {

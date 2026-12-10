@@ -92,14 +92,14 @@ public class DownloadFilesServlet extends HttpServlet {
         if (secureEnrollment && !applicationDAO.isMainApp("%" + path)) {
             String signature = req.getHeader(HEADER_ENROLLMENT_SIGNATURE);
             if (signature == null) {
-                log.warn("No signature for file request " + req.getRequestURL().toString());
+                log.warn("No signature for a file request from " + req.getRemoteAddr());
                 resp.sendError(403);
                 return;
             }
             try {
                 String goodSignature = CryptoUtil.getSHA1String(hashSecret + path);
                 if (!signature.equalsIgnoreCase(goodSignature)) {
-                    log.warn("Wrong signature for file request " + path + ": " + signature + " Should be: " + goodSignature);
+                    log.warn("Wrong signature for a file request from " + req.getRemoteAddr());
                     resp.sendError(403);
                     return;
                 }
@@ -145,7 +145,8 @@ public class DownloadFilesServlet extends HttpServlet {
                 IOUtils.copy(input, outputStream);
                 outputStream.flush();
             } catch (Exception e) {
-                e.printStackTrace();
+                // The exception message can hold the file path, so the log names only the exception type.
+                log.warn("Failed to send a file: " + e.getClass().getSimpleName());
             }
         } else {
             System.out.println("Not found: " + file.getAbsolutePath());
@@ -188,7 +189,7 @@ public class DownloadFilesServlet extends HttpServlet {
             outputStream.flush();
 
         } catch (Exception e) {
-            e.printStackTrace();
+            log.warn("Failed to send a file: " + e.getClass().getSimpleName());
         }
     }
 

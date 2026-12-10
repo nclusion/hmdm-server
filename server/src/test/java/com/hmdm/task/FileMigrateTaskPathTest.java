@@ -7,6 +7,9 @@ import com.hmdm.persistence.domain.Customer;
 import com.hmdm.persistence.domain.UploadedFile;
 import com.hmdm.persistence.mapper.ConfigurationFileMapper;
 import com.hmdm.persistence.mapper.UploadedFileMapper;
+import org.apache.log4j.AppenderSkeleton;
+import org.apache.log4j.Logger;
+import org.apache.log4j.spi.LoggingEvent;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -21,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -73,6 +77,25 @@ public class FileMigrateTaskPathTest {
         run(row("missing.txt"));
 
         assertEquals(asList("configurationFile.delete"), calls);
+    }
+
+    @Test
+    public void logsTheRowIdButNotThePathWhenItDeletesARow() {
+        Logger taskLogger = Logger.getLogger(FileMigrateTask.class.getName());
+        CapturingAppender appender = new CapturingAppender();
+        taskLogger.addAppender(appender);
+        try {
+            run(row("client-name-sentinel.txt"));
+        } finally {
+            taskLogger.removeAppender(appender);
+        }
+
+        assertEquals(asList("configurationFile.delete"), calls);
+        String deleteLine = appender.lines.stream().filter(l -> l.contains("deleting")).findFirst().orElse("");
+        assertTrue("the delete line must name the row: " + appender.lines, deleteLine.contains("id=3"));
+        for (String line : appender.lines) {
+            assertFalse("a log line names the client path: " + line, line.contains("client-name-sentinel"));
+        }
     }
 
     @Test
@@ -180,6 +203,24 @@ public class FileMigrateTaskPathTest {
         };
 
         new FileMigrateTask(configurationFileMapper, uploadedFileMapper, unsecureDAO, files.getAbsolutePath()).run();
+    }
+
+    static class CapturingAppender extends AppenderSkeleton {
+        final List<String> lines = Collections.synchronizedList(new ArrayList<String>());
+
+        @Override
+        protected void append(LoggingEvent event) {
+            lines.add(event.getRenderedMessage());
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public boolean requiresLayout() {
+            return false;
+        }
     }
 
     interface Handler {
