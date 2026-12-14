@@ -107,12 +107,12 @@ jobs:
 
       # The test suite runs, and a failure blocks the publish. Most of these
       # tests were written by this fork to cover this fork's own commits — the
-      # SSRF hardening, the Liquibase 4.8.0 bump, and the index changes — and
-      # nclusion-main has carried no workflow at all until now, so nothing has
-      # ever executed them on a push. Skipping them here would put the first
-      # fork build in front of production with its own regression tests never
-      # having run once. No pom sets a surefire skip, so the default bindings
-      # run every test class.
+      # SSRF hardening, the Liquibase 4.8.0 bump, and the index changes.
+      # build-and-test.yml runs them on each pull request, but that check does
+      # not stop a merge, and a pull request run tests the merge with an older
+      # base, so this build of the exact commit that ships runs them again.
+      # No pom sets a surefire skip, so the default bindings run every test
+      # class.
       - name: Build the WAR
         if: steps.published.outputs.already == 'false'
         run: mvn -B -ntp clean install
