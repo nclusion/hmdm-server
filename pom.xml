@@ -168,14 +168,16 @@
 
         <!-- Swagger -->
         <!-- https://mvnrepository.com/artifact/io.swagger/swagger-jersey2-jaxrs -->
-        <!-- Swagger must not call a Jackson method that the jackson-bom version above lacks. 1.5.24 calls
-             BeanDescription.bindingsForBeanType() and AnnotatedMember.getType(TypeBindings), which
-             jackson-databind 2.18 does not have, so the REST API fails to start with NoSuchMethodError.
-             1.6.17 is the newest 1.6.x on Maven Central (io/swagger/swagger-jersey2-jaxrs/maven-metadata.xml).
-             Its parent pom, io/swagger/swagger-project/1.6.17, builds against Jackson 2.23.0, but the
-             jackson-bom import above keeps every Jackson artifact at 2.18.12. Each Jackson method that the
-             swagger-core, swagger-jaxrs, swagger-jersey2-jaxrs and swagger-models 1.6.17 jars call exists in
-             2.18.12. HMDMApplicationSwaggerTest runs the startup scan against the resolved versions. -->
+        <!-- Swagger must not call a Jackson method that the jackson-bom version above lacks: the startup
+             scan then throws NoSuchMethodError and the REST API does not start.
+             1.6.17 was the newest 1.6.x on Maven Central on 2026-12-16
+             (io/swagger/swagger-jersey2-jaxrs/maven-metadata.xml). Its parent pom,
+             io/swagger/swagger-project/1.6.17, builds against Jackson 2.23.0, but the jackson-bom import above
+             keeps every Jackson artifact at 2.18.12. Each Jackson method that the swagger-core, swagger-jaxrs,
+             swagger-jersey2-jaxrs and swagger-models 1.6.17 jars call exists in 2.18.12.
+             Maven also resolves versions older than Swagger asks for: javassist 3.20.0-GA (through hk2) under
+             reflections 0.10.2, and validation-api 1.1.0.Final. Each method Swagger and reflections call there
+             exists too. HMDMApplicationSwaggerTest runs the startup scan against the resolved versions. -->
         <dependency>
             <groupId>io.swagger</groupId>
             <artifactId>swagger-jersey2-jaxrs</artifactId>
