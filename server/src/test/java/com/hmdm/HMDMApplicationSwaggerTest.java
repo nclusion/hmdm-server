@@ -2,6 +2,7 @@ package com.hmdm;
 
 import io.swagger.models.Swagger;
 import io.swagger.util.Json;
+import io.swagger.util.Yaml;
 import org.junit.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,7 +24,8 @@ public class HMDMApplicationSwaggerTest {
         assertThat(swagger.getPaths()).containsKey("/public/sync/configuration/{deviceId}");
         assertThat(swagger.getDefinitions()).containsKey("SyncResponse");
 
-        // swagger.json is written with this mapper.
+        // swagger.json and swagger.yaml are written with these mappers.
         assertThat(Json.mapper().writeValueAsString(swagger)).contains("\"SyncResponse\"");
+        assertThat(Yaml.mapper().writeValueAsString(swagger)).contains("SyncResponse:");
     }
 }

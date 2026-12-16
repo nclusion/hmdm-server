@@ -176,12 +176,21 @@
              keeps every Jackson artifact at 2.18.12. Each Jackson method that the swagger-core, swagger-jaxrs,
              swagger-jersey2-jaxrs and swagger-models 1.6.17 jars call exists in 2.18.12.
              Maven also resolves versions older than Swagger asks for: javassist 3.20.0-GA (through hk2) under
-             reflections 0.10.2, and validation-api 1.1.0.Final. Each method Swagger and reflections call there
-             exists too. HMDMApplicationSwaggerTest runs the startup scan against the resolved versions. -->
+             reflections 0.10.2, validation-api 1.1.0.Final, commons-lang3 3.13.0 and slf4j-api 2.0.16. Each
+             method Swagger and reflections call there exists too.
+             The exclusion keeps one javax.xml.bind API in the WAR: jaxb-api 2.2.11 below, which matches
+             jaxb-core and jaxb-impl. It has every javax.xml.bind class and method Swagger 1.6.17 uses.
+             HMDMApplicationSwaggerTest runs the startup scan against the resolved versions. -->
         <dependency>
             <groupId>io.swagger</groupId>
             <artifactId>swagger-jersey2-jaxrs</artifactId>
             <version>1.6.17</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>jakarta.xml.bind</groupId>
+                    <artifactId>jakarta.xml.bind-api</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- https://mvnrepository.com/artifact/com.fasterxml.jackson.core/jackson-databind -->
