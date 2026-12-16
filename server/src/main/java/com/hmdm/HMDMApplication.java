@@ -37,15 +37,7 @@ public class HMDMApplication extends ResourceConfig {
                 Injector injector = (Injector) servletContainer.getServletContext().getAttribute(Injector.class.getName());
                 guiceBridge.bridgeGuiceInjector(injector);
 
-                BeanConfig beanConfig = new BeanConfig();
-                beanConfig.setTitle("Headwind MDM API");
-                beanConfig.setVersion("0.0.2");
-                beanConfig.setSchemes(new String[]{"http"});
-                beanConfig.setBasePath(servletContainer.getServletContext().getContextPath() + "/rest");
-                beanConfig.setResourcePackage("com.hmdm");
-                beanConfig.setScan(true);
-                beanConfig.setPrettyPrint(true);
-
+                configureSwagger(servletContainer.getServletContext().getContextPath());
             }
 
             public void onReload(Container container) {
@@ -58,6 +50,24 @@ public class HMDMApplication extends ResourceConfig {
         register(ApiListingResource.class);
         register(SwaggerSerializers.class);
 
+    }
+
+    /**
+     * <p>Configures Swagger for the REST API under the given servlet context path.</p>
+     *
+     * <p>{@link BeanConfig#setScan(boolean)} scans the <code>com.hmdm</code> resources and builds the Swagger model
+     * immediately, so a Swagger and Jackson mismatch fails here, during application startup.</p>
+     */
+    static BeanConfig configureSwagger(String contextPath) {
+        BeanConfig beanConfig = new BeanConfig();
+        beanConfig.setTitle("Headwind MDM API");
+        beanConfig.setVersion("0.0.2");
+        beanConfig.setSchemes(new String[]{"http"});
+        beanConfig.setBasePath(contextPath + "/rest");
+        beanConfig.setResourcePackage("com.hmdm");
+        beanConfig.setScan(true);
+        beanConfig.setPrettyPrint(true);
+        return beanConfig;
     }
 
 }

@@ -168,10 +168,21 @@
 
         <!-- Swagger -->
         <!-- https://mvnrepository.com/artifact/io.swagger/swagger-jersey2-jaxrs -->
+        <!-- Swagger must not call a Jackson method that the jackson-bom version above lacks: the startup
+             scan then throws NoSuchMethodError and the REST API does not start.
+             HMDMApplicationSwaggerTest runs that scan against the resolved versions.
+             Swagger versions: io/swagger/swagger-jersey2-jaxrs/maven-metadata.xml on Maven Central.
+             The exclusion keeps one javax.xml.bind API in the WAR: the jaxb-api 2.2.11 dependency above. -->
         <dependency>
             <groupId>io.swagger</groupId>
             <artifactId>swagger-jersey2-jaxrs</artifactId>
-            <version>1.5.24</version>
+            <version>1.6.17</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>jakarta.xml.bind</groupId>
+                    <artifactId>jakarta.xml.bind-api</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- https://mvnrepository.com/artifact/com.fasterxml.jackson.core/jackson-databind -->
