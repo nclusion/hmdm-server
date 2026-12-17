@@ -1,0 +1,50 @@
+# Builds the server and runs the test suite on each pull request, whatever its
+# base branch, so stacked pull requests are checked too. A failed compile or a
+# failed test fails the job.
+#
+# The toolchain matches publish-war.yml, so a pull request is checked with the
+# same JDK and Maven command that later builds the published WAR.
+#
+# The tests are unit tests only: none of them runs SQL against a database, so
+# a mapper that names a dropped column still passes this job.
+
+name: 'Build and test'
+
+on:
+  pull_request:
+
+permissions:
+  contents: 'read'
+
+concurrency:
+  group: 'build-and-test-${{ github.event.pull_request.number }}'
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    # A clean build with tests takes a few minutes. The limit stops a hung test
+    # or a stalled download long before GitHub's six-hour default.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Lombok 1.18.20 (pom.xml) does not run on newer JDKs, so the JDK stays
+      # pinned to the version publish-war.yml builds with.
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'maven'
+
+      # server/build.properties is gitignored, and the validate phase fails
+      # without it. The example values only filter server/conf/context.xml,
+      # which is not packaged.
+      - name: Provide the build-time property file
+        run: cp server/build.properties.example server/build.properties
+
+      # No pom skips surefire, so every test class runs.
+      - name: Build and run the tests
+        run: mvn -B -ntp clean install
