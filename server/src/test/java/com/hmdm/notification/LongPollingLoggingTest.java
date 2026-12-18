@@ -28,6 +28,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
     private boolean lookupFails;
     private List<PushMessage> offline = Collections.emptyList();
     private boolean deferred;
+    private boolean completionFails;
     private boolean disconnected;
     private int requeueAttempts;
     private boolean requeueFails;
@@ -57,6 +58,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
             case "hashCode": return 42;
             case "addListener": listener = (AsyncListener) args[0]; break;
             case "complete":
+                if (completionFails) throw new IllegalStateException(CONTENT, new IOException(DEVICE));
                 if (!deferred) listener.onComplete(new AsyncEvent((AsyncContext) self));
                 break;
         }
@@ -186,5 +188,33 @@ public class LongPollingLoggingTest extends PushLogCapture {
             expect(Level.ERROR, message.getCorrelationId() + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=WRITE_FAILED");
         }
         expect(Level.ERROR, "errorCode=REQUEUE_FAILED");
+    }
+
+    @Test
+    public void failedCompletionReportsEveryIdWithoutConsumingTheBatch() throws Exception {
+        completionFails = true;
+        for (boolean live : new boolean[]{false, true}) {
+            PushMessage first = new PushMessage("synthetic-first", CONTENT, 987654);
+            PushMessage second = new PushMessage("synthetic-second", CONTENT, 987654);
+            offline = Collections.emptyList();
+            if (live) poll(false, null);
+            offline = live ? Collections.singletonList(first) : java.util.Arrays.asList(first, second);
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> {
+                if (live) sender.send(second);
+                else poll(false, null);
+            });
+            assertNull(error.getCause());
+            assertFalse(error.toString().contains("synthetic"));
+            assertEquals(0, drains);
+            assertEquals(0, body.size());
+            assertEquals(0, requeueAttempts);
+            for (PushMessage message : java.util.Arrays.asList(first, second)) {
+                expect(Level.ERROR, message.getCorrelationId() + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=ASYNC_FAILED");
+            }
+            listener.onComplete(new AsyncEvent(context));
+            assertTrue(body.toString("UTF-8").contains(first.toJsonString() + "," + second.toJsonString()));
+            body.reset();
+            drains = 0;
+        }
     }
 }

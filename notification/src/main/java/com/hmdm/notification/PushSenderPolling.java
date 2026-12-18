@@ -40,7 +40,7 @@ public class PushSenderPolling implements PushSender {
             }
             deviceEntry.messages.add(message);
         }
-        deviceEntry.context.complete();
+        complete(deviceEntry);
         return 0;
     }
 
@@ -55,8 +55,19 @@ public class PushSenderPolling implements PushSender {
                 deviceEntry.messages.add(pending);
             }
         }
-        deviceEntry.context.complete();
+        complete(deviceEntry);
+    }
 
+    private void complete(DeviceEntry entry) {
+        try {
+            entry.context.complete();
+        } catch (PushLog.Failure e) {
+            throw e;
+        } catch (RuntimeException e) {
+            logAsyncFailure(entry);
+            if (e instanceof IllegalStateException) throw new IllegalStateException();
+            throw new RuntimeException();
+        }
     }
 
     public List<PushMessage> getPendingMessages(AsyncContext asyncContext) {
@@ -88,7 +99,11 @@ public class PushSenderPolling implements PushSender {
     public void unregisterOnError(AsyncContext context) {
         DeviceEntry entry = deviceContextMap.get(context);
         unregister(context);
-        // Only completion drains the queue. Inspect the detached entry for diagnostics.
+        logAsyncFailure(entry);
+    }
+
+    private void logAsyncFailure(DeviceEntry entry) {
+        // Only the completion callback drains the queue.
         List<PushMessage> pending = new ArrayList<>();
         if (entry != null) {
             synchronized (entry.messages) {
