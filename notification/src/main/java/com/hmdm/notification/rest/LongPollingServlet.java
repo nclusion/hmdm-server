@@ -28,10 +28,13 @@ import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushSenderPolling;
 import com.hmdm.notification.persistence.NotificationDAO;
 import com.hmdm.notification.persistence.domain.PushMessage;
+import com.hmdm.notification.rest.json.PlainPushMessage;
 import com.hmdm.persistence.UnsecureDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.rest.filter.PublicIPFilter;
+import com.hmdm.rest.json.Response;
 import com.hmdm.util.CryptoUtil;
+import com.hmdm.util.StringUtil;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -44,9 +47,17 @@ import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.ws.rs.GET;
+import javax.ws.rs.Path;
+import javax.ws.rs.PathParam;
+import javax.ws.rs.Produces;
+import javax.ws.rs.core.MediaType;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 /**
  * <p>A resource to be used for publishing/receiving the notification messages.</p>
@@ -66,6 +77,8 @@ public class LongPollingServlet extends HttpServlet {
     private long pollingTimeout;
     private static final String HEADER_SIGNATURE = "X-Request-Signature";
     public static final String BASE_PATH = "/rest/notification/polling/";
+
+    private final ExecutorService executorService = Executors.newFixedThreadPool(10);
 
     /**
      * <p>A constructor required by Swagger.</p>
@@ -199,14 +212,7 @@ public class LongPollingServlet extends HttpServlet {
 
             @Override
             public void onError(AsyncEvent event) throws IOException {
-                List<PushMessage> pending = pushSenderPolling.getPendingMessages(event.getAsyncContext());
-                if (pending.isEmpty()) {
-                    PushLog.failed(null, Stage.LONG_POLL, null, Code.ASYNC_FAILED);
-                }
-                for (PushMessage message : pending) {
-                    PushLog.failed(message.getCorrelationId(), Stage.LONG_POLL, 1, Code.ASYNC_FAILED);
-                }
-                pushSenderPolling.unregister(event.getAsyncContext());
+                pushSenderPolling.unregisterOnError(event.getAsyncContext());
             }
 
             @Override

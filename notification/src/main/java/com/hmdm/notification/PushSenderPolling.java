@@ -85,6 +85,24 @@ public class PushSenderPolling implements PushSender {
         }
     }
 
+    public void unregisterOnError(AsyncContext context) {
+        DeviceEntry entry = deviceContextMap.get(context);
+        unregister(context);
+        // Only completion drains the queue. Inspect the detached entry for diagnostics.
+        List<PushMessage> pending = new ArrayList<>();
+        if (entry != null) {
+            synchronized (entry.messages) {
+                pending.addAll(entry.messages);
+            }
+        }
+        if (pending.isEmpty()) {
+            PushLog.failed(null, PushLog.Stage.LONG_POLL, null, PushLog.Code.ASYNC_FAILED);
+        }
+        for (PushMessage message : pending) {
+            PushLog.failed(message.getCorrelationId(), PushLog.Stage.LONG_POLL, 1, PushLog.Code.ASYNC_FAILED);
+        }
+    }
+
     public class DeviceEntry {
         public Integer deviceId;
         public AsyncContext context;

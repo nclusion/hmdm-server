@@ -45,7 +45,13 @@ public class LongPollingLoggingTest extends PushLogCapture {
             return 1;
         }
     };
-    private final PushSenderPolling sender = new PushSenderPolling(queue);
+    private int drains;
+    private final PushSenderPolling sender = new PushSenderPolling(queue) {
+        @Override public List<PushMessage> getPendingMessages(AsyncContext context) {
+            drains++;
+            return super.getPendingMessages(context);
+        }
+    };
     private final AsyncContext context = proxy(AsyncContext.class, (self, method, args) -> {
         switch (method.getName()) {
             case "hashCode": return 42;
@@ -160,6 +166,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
     public void asyncErrorFollowedByCompletionReportsEachIdWithoutRedelivery() throws Exception {
         AsyncEvent event = pendingBatch();
         listener.onError(event);
+        assertEquals(0, drains);
         listener.onComplete(event);
         for (PushMessage message : offline) {
             expect(Level.ERROR, message.getCorrelationId() + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=ASYNC_FAILED");
