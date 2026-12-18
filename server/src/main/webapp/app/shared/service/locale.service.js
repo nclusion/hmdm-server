@@ -55,6 +55,7 @@ angular.module('headwind-kiosk')
 
                     return value;
                 } else {
+                    console.warn('Missing server message translation');
                     return document.localization[locale]['error.internal.server'];
                 }
             },

@@ -190,7 +190,7 @@ public class DeviceResource {
             List<DeviceLookupItem> devices = this.deviceDAO.findDevices(filter, 10);
             return Response.OK(devices);
         } catch (Exception e) {
-            log.error("Failed to search the devices due to unexpected error. Filter: {}", filter, e);
+            PushLog.failed(null, PushLog.Stage.ADMIN, null, PushLog.Code.LOOKUP_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }

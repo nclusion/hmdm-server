@@ -9,6 +9,7 @@ import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.Configuration;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.persistence.mapper.DeviceMapper;
+import com.hmdm.rest.json.DeviceLookupItem;
 import com.hmdm.rest.resource.ConfigurationResource;
 import com.hmdm.rest.resource.DeviceResource;
 import org.apache.log4j.Level;
@@ -115,5 +116,17 @@ public class PushServiceLoggingTest extends PushLogCapture {
         ConfigurationResource resource = new ConfigurationResource(failingLookup, null, service, null, null, "");
         assertEquals("error.internal.server", resource.updateConfiguration(configuration).getMessage());
         expect(Level.ERROR, "stage=SETTINGS transport=INTERNAL outcome=FAILED errorCode=LOOKUP_FAILED");
+    }
+
+    @Test
+    public void autocompleteFailureOmitsTheTypedDeviceNumber() {
+        DeviceDAO devices = new DeviceDAO(null, null, Guice.createInjector(), null, 0) {
+            @Override public List<DeviceLookupItem> findDevices(String filter, int limit) {
+                throw new IllegalStateException(CONTENT);
+            }
+        };
+        DeviceResource resource = new DeviceResource(devices, null, null, null, null, null);
+        assertEquals("error.internal.server", resource.getDevicesForAutocomplete(DEVICE).getMessage());
+        expect(Level.ERROR, "stage=ADMIN transport=HTTP outcome=FAILED errorCode=LOOKUP_FAILED");
     }
 }

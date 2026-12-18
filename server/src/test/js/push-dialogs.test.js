@@ -16,7 +16,7 @@ const angularModule = {
 const context = vm.createContext({
     angular: {module: () => angularModule},
     document: {localization: {en_US: {'error.internal.server': 'Localized error'}}},
-    console: new Proxy({}, {get: () => (...args) => capture.push(args)})
+    console: new Proxy({}, {get: (_, level) => (...args) => capture.push([level, ...args])})
 });
 for (const file of ['server/src/main/webapp/app/shared/service/locale.service.js',
                     'plugins/push/src/main/webapp/push.module.js',
@@ -39,5 +39,6 @@ for (const [controller, kind] of [['NewPushMessageController', 'Push message'], 
     scope.message.message = 'synthetic-body';
     scope.send();
     assert.strictEqual(scope.errorMessage, 'Localized error');
+    assert.deepStrictEqual(capture.pop(), ['warn', 'Missing server message translation']);
 }
 assert.strictEqual(capture.filter(line => JSON.stringify(line).includes('synthetic')).length, 0);
