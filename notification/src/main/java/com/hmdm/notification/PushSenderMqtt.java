@@ -11,6 +11,8 @@ import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.UnsecureDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.util.BackgroundTaskRunnerService;
+import com.hmdm.util.CryptoUtil;
+import org.apache.activemq.ActiveMQConnectionFactory;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
@@ -19,6 +21,11 @@ import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.logging.JSR47Logger;
 import org.eclipse.paho.client.mqttv3.logging.LoggerFactory;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.fusesource.mqtt.client.MQTTException;
+
+import javax.jms.*;
+import java.util.HashMap;
+import java.util.Map;
 
 @Singleton
 public class PushSenderMqtt implements PushSender {
@@ -102,7 +109,8 @@ public class PushSenderMqtt implements PushSender {
                 }
                 return 0;
             }
-            // Scheduled tasks have no signed-in user.
+            // Since this method is used by scheduled task service which is impersonated,
+            // we use UnsecureDAO here (which doesn't check the signed user).
             device = unsecureDAO.getDeviceById(message.getDeviceId());
         } catch (RuntimeException e) {
             throw PushLog.failure(id, Stage.PUBLISH, 1, Code.LOOKUP_FAILED);
