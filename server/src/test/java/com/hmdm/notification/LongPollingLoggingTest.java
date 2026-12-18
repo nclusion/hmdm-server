@@ -22,7 +22,10 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class LongPollingLoggingTest extends PushLogCapture {
-    private final PushTestClock clock = new PushTestClock();
+    private final Batch batch = new Batch();
+    private final PushTestClock clock = batch.clock;
+    private boolean advanceDuringWriteCheck;
+    private boolean advanceDuringRetryCheck;
     private boolean expireOnOpen;
     private boolean expireOnFailure;
     private AsyncListener listener;
@@ -87,10 +90,12 @@ public class LongPollingLoggingTest extends PushLogCapture {
                 case "getStatus": return status;
                 case "getOutputStream":
                     if (expireOnOpen) clock.atDeadline();
+                    if (advanceDuringWriteCheck) batch.advanceOnSecond = true;
                     return new ServletOutputStream() {
                         @Override public void write(int b) throws IOException {
                             if (disconnected) {
                                 if (expireOnFailure) clock.atDeadline();
+                                if (advanceDuringRetryCheck) batch.advanceOnSecond = true;
                                 throw new IOException(CONTENT);
                             }
                             body.write(b);
@@ -293,5 +298,67 @@ public class LongPollingLoggingTest extends PushLogCapture {
             body.reset();
             drains = 0;
         }
+    }
+
+    private void assertSecondWritten() throws Exception {
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[{\"messageType\":\"second\",\"payload\":null}]}",
+                body.toString("UTF-8"));
+        expect(Level.WARN, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+        expectAbsent(ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=WRITTEN");
+    }
+
+    @Test
+    public void storedAndLiveItemsShareOneCutoffBeforeSerialization() throws Exception {
+        deferred = true;
+        poll(false, null);
+        offline = Collections.singletonList(batch.first);
+        sender.send(batch.second);
+        batch.advanceOnSecond = true;
+        listener.onComplete(new AsyncEvent(context));
+        assertFalse(batch.serialized);
+        assertSecondWritten();
+    }
+
+    @Test
+    public void finalWriteCheckJudgesTheWholeBatchAfterOpeningTheStream() throws Exception {
+        offline = java.util.Arrays.asList(batch.first, batch.second);
+        advanceDuringWriteCheck = true;
+        poll(false, null);
+        assertTrue(batch.serialized);
+        assertSecondWritten();
+    }
+
+    @Test
+    public void synchronousSkipLoggingCanExpireAnotherItemBeforeWrite() throws Exception {
+        if (!Level.WARN.isGreaterOrEqual(level)) return;
+        PushMessage stale = worker();
+        stale.setDeadline(java.math.BigDecimal.ONE);
+        stale.setCorrelationId("03694484-3097-43a8-a902-135ea1548141");
+        offline = java.util.Arrays.asList(batch.first, batch.second, stale);
+        try (AutoCloseable ignored = onLog("errorCode=EXPIRED", clock::atDeadline)) {
+            poll(false, null);
+        }
+        assertFalse(batch.serialized);
+        assertSecondWritten();
+    }
+
+    @Test
+    public void failedWriteRechecksTheWholeBatchBeforeRetry() throws Exception {
+        disconnected = advanceDuringRetryCheck = true;
+        offline = java.util.Arrays.asList(batch.first, batch.second);
+        poll(false, null);
+        assertEquals(Collections.singletonList(batch.second), requeued);
+        expect(Level.WARN, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+        expectAbsent(ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=REQUEUED");
+    }
+
+    @Test
+    public void failedWriteLogDelayPrecedesTheRetryCutoff() throws Exception {
+        disconnected = true;
+        offline = java.util.Arrays.asList(batch.first, batch.second);
+        try (AutoCloseable ignored = onLog("errorCode=WRITE_FAILED", clock::atDeadline)) {
+            poll(false, null);
+        }
+        assertEquals(Collections.singletonList(batch.second), requeued);
     }
 }

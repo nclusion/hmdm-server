@@ -29,7 +29,12 @@ import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.notification.persistence.mapper.NotificationMapper;
 import org.mybatis.guice.transactional.Transactional;
 
+import java.math.BigDecimal;
+import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -40,6 +45,8 @@ import java.util.stream.Collectors;
 @Singleton
 public class NotificationDAO {
 
+    private static final int WARNING_LIMIT = 1024;
+    private final LinkedHashSet<SimpleImmutableEntry<String, BigDecimal>> warned = new LinkedHashSet<>();
     private final NotificationMapper notificationMapper;
     private final PushExpiry expiry;
 
@@ -63,17 +70,35 @@ public class NotificationDAO {
         return deliver(notificationMapper.getPendingMessagesById(deviceId, expiry.now()), PushLog.Stage.LONG_POLL);
     }
 
+    private void warnOnce(PushMessage message, PushLog.Stage stage) {
+        // Expired rows expose only these two fields. Both queries share the same
+        // insertion-ordered history, which never affects delivery eligibility.
+        String id = message.getCorrelationId();
+        SimpleImmutableEntry<String, BigDecimal> key =
+                new SimpleImmutableEntry<>(id, message.getDeadline().stripTrailingZeros());
+        synchronized (warned) {
+            if (!warned.add(key)) return;
+            if (warned.size() > WARNING_LIMIT) warned.remove(warned.iterator().next());
+        }
+        PushLog.skipped(id, stage, 1, PushLog.Code.EXPIRED);
+    }
+
     private List<PushMessage> deliver(List<PushMessage> pending, PushLog.Stage stage) {
-        List<PushMessage> messages = pending.stream().filter(message -> {
-            if (message.getDeadline() != null && message.getId() == null) {
-                PushLog.skipped(message.getCorrelationId(), stage, 1, PushLog.Code.EXPIRED);
-                return false;
+        Consumer<PushMessage> skipped = message -> warnOnce(message, stage);
+        List<PushMessage> messages = new ArrayList<>();
+        for (PushMessage message : pending) {
+            // The lateral join omits the ID for rows already expired at selection.
+            if (message.getId() == null && message.getDeadline() != null) {
+                skipped.accept(message);
+            } else {
+                messages.add(message);
             }
-            return !expiry.skip(message, stage);
-        }).collect(Collectors.toList());
-        if (!messages.isEmpty()) {
-            final List<Integer> messageIds = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
-            this.notificationMapper.markMessagesAsDelivered(messageIds);
+        }
+        while (!messages.isEmpty()) {
+            List<Integer> ids = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
+            if (expiry.removeExpired(messages, skipped)) continue;
+            notificationMapper.markMessagesAsDelivered(ids);
+            break;
         }
         return messages;
     }

@@ -98,15 +98,19 @@ public class NotificationResource {
             }
             if (dbDevice != null) {
                 List<PushMessage> messages = new ArrayList<>(notificationDAO.getPendingMessagesForDelivery(deviceNumber));
-                messages.removeIf(message -> expiry.skip(message, Stage.POLL));
-                List<PlainPushMessage> messagesToDeliver;
+                Response response;
                 do {
-                    messagesToDeliver = messages.stream().map(PlainPushMessage::new).collect(Collectors.toList());
-                } while (messages.removeIf(message -> expiry.skip(message, Stage.POLL)));
+                    response = pollingResponse(messages);
+                } while (expiry.removeExpired(messages, Stage.POLL));
                 for (PushMessage message : messages) {
                     PushLog.info(message.getCorrelationId(), Stage.POLL, 1, Outcome.RETURNED);
                 }
-                return Response.OK(messagesToDeliver);
+                // Synchronous logging may have crossed a deadline. A correlated
+                // skip supersedes RETURNED for any item removed at handoff.
+                while (expiry.removeExpired(messages, Stage.POLL)) {
+                    response = pollingResponse(messages);
+                }
+                return response;
             } else {
                 PushLog.skipped(null, Stage.POLL, null, Code.DEVICE_NOT_FOUND);
                 return Response.DEVICE_NOT_FOUND_ERROR();
@@ -117,4 +121,7 @@ public class NotificationResource {
         }
     }
 
+    private static Response pollingResponse(List<PushMessage> messages) {
+        return Response.OK(messages.stream().map(PlainPushMessage::new).collect(Collectors.toList()));
+    }
 }

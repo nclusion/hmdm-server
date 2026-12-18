@@ -1,14 +1,17 @@
 package com.hmdm.notification;
 
+import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.UnsecureDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.persistence.domain.User;
 import com.hmdm.persistence.domain.UserRole;
 import com.hmdm.security.SecurityContext;
 import com.hmdm.util.logging.LineBreakEscapingPatternLayout;
+import org.apache.log4j.AppenderSkeleton;
 import org.apache.log4j.Level;
 import org.apache.log4j.Logger;
 import org.apache.log4j.WriterAppender;
+import org.apache.log4j.spi.LoggingEvent;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.runner.RunWith;
@@ -19,6 +22,7 @@ import java.io.PrintStream;
 import java.io.StringWriter;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
 
 import static org.junit.Assert.*;
 
@@ -128,5 +132,50 @@ public abstract class PushLogCapture {
 
         @Override public Device getDeviceByNumber(String number) { return device(); }
         @Override public Device getDeviceById(Integer id) { return device(); }
+    }
+
+    static class Batch {
+        final PushTestClock clock = new PushTestClock();
+        boolean advanceOnSecond;
+        boolean advanceAfterConversion;
+        boolean serialized;
+        final PushMessage first = new PushMessage("first", CONTENT, 987654) {
+            @Override public String toJsonString() {
+                serialized = true;
+                return super.toJsonString();
+            }
+            @Override public String getPayload() {
+                if (advanceAfterConversion) advanceOnSecond = true;
+                return super.getPayload();
+            }
+        };
+        final PushMessage second = new PushMessage("second", null, 987654) {
+            @Override public BigDecimal getDeadline() {
+                if (advanceOnSecond) clock.atDeadline();
+                return super.getDeadline();
+            }
+        };
+
+        Batch() {
+            first.setDeadline(BigDecimal.TEN);
+            first.setCorrelationId(ID);
+            first.setId(1);
+            second.setDeadline(BigDecimal.valueOf(20));
+            second.setCorrelationId("dc2508f0-f47c-4f44-93d8-cf8cb16fe006");
+            second.setId(2);
+        }
+    }
+
+    static AutoCloseable onLog(String event, Runnable action) {
+        Logger log = Logger.getLogger(PushLog.class);
+        AppenderSkeleton listener = new AppenderSkeleton() {
+            @Override public void close() {}
+            @Override public boolean requiresLayout() { return false; }
+            @Override protected void append(LoggingEvent line) {
+                if (line.getRenderedMessage().contains(event)) action.run();
+            }
+        };
+        log.addAppender(listener);
+        return () -> log.removeAppender(listener);
     }
 }

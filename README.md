@@ -154,10 +154,19 @@ ignore this field, and existing queued rows have no deadline.
 
 HMDM checks again before direct MQTT publication, when draining the delayed
 MQTT queue, before queueing for polling and when reading queued messages.
-Both polling responses filter the final batch, including live long-poll
-messages. A failed write requeues only eligible messages with their original
-deadlines. Hourly cleanup still targets pending rows after one hour and
-delivered rows after seven days. A later deadline cannot prolong retention.
+Both polling responses use one time for the entire batch, including live
+long-poll messages. A failed write retries eligible messages with their
+original deadlines. A deadline can still pass during the database update,
+response handoff or network transfer itself. During a rolling upgrade, older
+instances ignore deadlines until they are replaced.
+
+A polling `SKIPPED` event with error code `EXPIRED` supersedes an earlier
+`RETURNED` event for the same message if logging took it past its deadline.
+Each instance remembers the last 1,024 distinct correlation ID and deadline
+pairs it warned about on queue reads. A retry with the same pair shares
+the warning. Eviction or restart can cause another warning. Hourly cleanup
+still targets pending rows after one hour and delivered rows after seven
+days. A later deadline cannot prolong retention.
 
 HMDM leaves device messages unchanged. The sender supplies the device's
 copy inside the payload. HMDM does not compare the two copies. A broker can

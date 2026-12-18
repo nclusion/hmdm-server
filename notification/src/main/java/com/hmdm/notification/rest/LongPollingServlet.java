@@ -112,6 +112,12 @@ public class LongPollingServlet extends HttpServlet {
         this.secureEnrollment = secureEnrollment;
     }
 
+    private void filterBatch(List<PushMessage> messages) {
+        while (expiry.removeExpired(messages, Stage.LONG_POLL)) {
+            // A synchronous skip log may have taken another message past its deadline.
+        }
+    }
+
     private static byte[] responseBody(List<PushMessage> messages) {
         return messages.stream().map(PushMessage::toJsonString)
                 .collect(Collectors.joining(",", "{\"status\":\"OK\",\"message\":null,\"data\":[", "]}"))
@@ -180,14 +186,14 @@ public class LongPollingServlet extends HttpServlet {
             @Override
             public void onComplete(AsyncEvent event) throws IOException {
                 List<PushMessage> messages = pushSenderPolling.getPendingMessages(event.getAsyncContext());
-                messages.removeIf(message -> expiry.skip(message, Stage.LONG_POLL));
+                filterBatch(messages);
                 byte[] body = responseBody(messages);
                 try {
                     resp.setStatus(200);
                     resp.setContentType("application/json");
                     ServletOutputStream output = resp.getOutputStream();
                     // Serializing the batch or opening the stream can outlast a deadline.
-                    while (messages.removeIf(message -> expiry.skip(message, Stage.LONG_POLL))) {
+                    while (expiry.removeExpired(messages, Stage.LONG_POLL)) {
                         body = responseBody(messages);
                     }
                     output.write(body);
@@ -199,10 +205,10 @@ public class LongPollingServlet extends HttpServlet {
                     for (PushMessage message : messages) {
                         PushLog.failed(message.getCorrelationId(), Stage.LONG_POLL, 1, Code.WRITE_FAILED);
                     }
-                    // Put pending messages back to the database
+                    // Decide which messages to retry together, after all failure logging.
+                    filterBatch(messages);
                     for (PushMessage m : messages) {
                         try {
-                            if (expiry.skip(m, Stage.LONG_POLL)) continue;
                             notificationDAO.send(m);
                             PushLog.info(m.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.REQUEUED);
                         } catch (RuntimeException requeueFailure) {
