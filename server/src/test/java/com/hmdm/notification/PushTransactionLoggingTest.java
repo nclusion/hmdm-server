@@ -16,8 +16,10 @@ import org.apache.ibatis.session.SqlSessionManager;
 import org.apache.log4j.Level;
 import org.junit.Test;
 import org.aopalliance.intercept.MethodInvocation;
+import org.mybatis.guice.transactional.Transactional;
 import org.mybatis.guice.transactional.TransactionalMethodInterceptor;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -86,6 +88,16 @@ public class PushTransactionLoggingTest extends PushLogCapture {
                 }
             }
         };
+    }
+
+    @Test
+    public void transactionInterceptionStaysInsideTheFailureHandler() throws Exception {
+        assertFalse(PushService.class.isAnnotationPresent(Transactional.class));
+        for (Method entry : PushService.class.getMethods()) {
+            assertFalse(entry.getName(), entry.isAnnotationPresent(Transactional.class));
+        }
+        assertTrue(PushService.class.getDeclaredMethod("runInTransaction", Runnable.class)
+                .isAnnotationPresent(Transactional.class));
     }
 
     @Test
