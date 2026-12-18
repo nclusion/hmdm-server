@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,6 +30,7 @@ final class GoogleSigningKeys {
     private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|,)\\s*max-age=(\\d+)\\s*(?:,|$)");
     private final Clock clock;
     private final Source source;
+    private final ThreadFactory threads;
     private final int waitMillis;
     private final int fetchMillis;
     private final int ioMillis;
@@ -60,6 +62,11 @@ final class GoogleSigningKeys {
     }
 
     GoogleSigningKeys(Clock clock, Source source, int waitMillis, int fetchMillis, int ioMillis) {
+        this(clock, source, waitMillis, fetchMillis, ioMillis, Thread::new);
+    }
+
+    GoogleSigningKeys(Clock clock, Source source, int waitMillis, int fetchMillis, int ioMillis, ThreadFactory threads) {
+        this.threads = threads;
         this.clock = clock;
         this.source = source;
         this.waitMillis = waitMillis;
@@ -94,9 +101,16 @@ final class GoogleSigningKeys {
                     retryAfterFailure = now + REFRESH_INTERVAL;
                     return null;
                 }
-                inFlight = new Refresh(now);
-                workers.add(inFlight.worker);
-                inFlight.worker.start();
+                Refresh starting = new Refresh(now);
+                inFlight = starting;
+                workers.add(starting.worker);
+                try {
+                    starting.worker.start();
+                } catch (Throwable failure) {
+                    workers.remove(starting.worker);
+                    if (inFlight == starting) starting.complete(null, clock.millis());
+                    throw failure;
+                }
             }
             refresh = inFlight;
         }
@@ -118,9 +132,7 @@ final class GoogleSigningKeys {
     // A caller can retire an overdue refresh even if its worker is still blocked in I/O.
     private void expireIfNeeded() {
         if (inFlight != null && inFlight.deadline.remaining() <= 0) {
-            Refresh expired = inFlight;
-            expired.complete(null, expired.deadline.endMillis);
-            expired.worker.interrupt();
+            inFlight.complete(null, inFlight.deadline.endMillis);
         }
     }
 
@@ -145,13 +157,14 @@ final class GoogleSigningKeys {
 
     private final class Refresh implements Runnable {
         final CountDownLatch done = new CountDownLatch(1);
-        final Thread worker = new Thread(this, "push-key-fetch");
+        final Thread worker = threads.newThread(this);
         final long started;
         final Deadline deadline;
 
         Refresh(long started) {
             this.started = started;
             deadline = new Deadline(started);
+            worker.setName("push-key-fetch");
             worker.setDaemon(true);
             worker.setContextClassLoader(null);
         }

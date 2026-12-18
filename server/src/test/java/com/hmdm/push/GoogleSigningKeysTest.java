@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
@@ -13,6 +14,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -169,6 +171,78 @@ public class GoogleSigningKeysTest {
         assertEquals(3, requests);
     }
 
+    private static Object field(Object target, String name) {
+        try {
+            Field field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    public void refusedStartsReleaseWaitersAndLeaveCapacityForRecovery() throws Exception {
+        IllegalThreadStateException refused = new IllegalThreadStateException();
+        Error exhausted = new Error();
+        AtomicInteger starts = new AtomicInteger();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        AtomicReference<Future<Boolean>> waiter = new AtomicReference<>();
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, deadline -> {
+            requests++;
+            GoogleSigningKeys.Keys result = new GoogleSigningKeys.Keys(120);
+            result.byId.put(id, KEY.getPublic());
+            return result;
+        }, 3000, 4000, 2000, task -> new Thread(task) {
+            @Override public void start() {
+                assertEquals("push-key-fetch", getName());
+                assertTrue(isDaemon());
+                assertNull(getContextClassLoader());
+                int attempt = starts.incrementAndGet();
+                if (attempt > 2) {
+                    super.start();
+                    return;
+                }
+                // Other lookups cannot acquire the monitor during start. Wait directly on this refresh.
+                CountDownLatch done = (CountDownLatch) field(task, "done");
+                CountDownLatch waiting = new CountDownLatch(1);
+                waiter.set(pool.submit(() -> {
+                    waiting.countDown();
+                    return done.await(2, TimeUnit.SECONDS);
+                }));
+                try {
+                    assertTrue(waiting.await(1, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                if (attempt == 1) throw refused;
+                throw exhausted;
+            }
+        });
+        try {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    keys.get(id);
+                    fail("Refused start returned normally");
+                } catch (Throwable failure) {
+                    assertSame(attempt == 1 ? refused : exhausted, failure);
+                }
+                assertEquals(0, ((Set<?>) field(keys, "workers")).size());
+                assertTrue(waiter.get().get(1, TimeUnit.SECONDS));
+                now += 59;
+                assertNull(keys.get(id));
+                assertEquals(attempt, starts.get());
+                assertEquals(0, requests);
+                now++;
+            }
+            assertTrue(KEY.getPublic().equals(keys.get(id)));
+            assertEquals(3, starts.get());
+            assertEquals(1, requests);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private static class PausedSource implements GoogleSigningKeys.Source {
         final AtomicInteger calls = new AtomicInteger();
         final CountDownLatch started = new CountDownLatch(1);
@@ -227,7 +301,13 @@ public class GoogleSigningKeysTest {
     @Test
     public void stalledFetchHasOneDeadlineAndCannotReviveExpiredKeys() throws Exception {
         PausedSource source = new PausedSource();
-        GoogleSigningKeys keys = new GoogleSigningKeys(clock, source);
+        AtomicInteger interrupts = new AtomicInteger();
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, source, 3000, 4000, 2000, task -> new Thread(task) {
+            @Override public void interrupt() {
+                interrupts.incrementAndGet();
+                super.interrupt();
+            }
+        });
         WorkerToken verifier = new WorkerToken(clock, keys::get);
         String token = sign(claims());
         assertTrue(verifier.valid(token, AUDIENCE, SUBJECT));
@@ -242,8 +322,9 @@ public class GoogleSigningKeysTest {
             assertEquals(2, source.calls.get());
             now += 4;
             assertFalse(verifier.valid(token, AUDIENCE, SUBJECT));
-            assertTrue(source.interrupted.await(2, TimeUnit.SECONDS));
+            source.release.countDown();
             source.fetcher.join(1000);
+            assertEquals(0, interrupts.get());
             assertFalse(source.fetcher.isAlive());
             now += 59;
             assertFalse(verifier.valid(token, AUDIENCE, SUBJECT));

@@ -102,7 +102,8 @@ Each instance shares one current refresh. Fresh cached keys return immediately.
 Other requests wait up to three seconds or the remaining time to the four-second
 fetch deadline, whichever is shorter. The deadline allows two seconds each
 for connection and reading. At expiry the next lookup or the fetch itself
-records failure at the original deadline and frees the refresh slot. A new
+records failure at the original deadline and frees the refresh slot without
+interrupting the overdue fetch, which stops on its own I/O limits. A new
 fetch can start after backoff even if the old thread is still exiting.
 Late results cannot update the cache.
 
