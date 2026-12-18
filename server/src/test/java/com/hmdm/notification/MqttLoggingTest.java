@@ -25,10 +25,82 @@ public class MqttLoggingTest extends PushLogCapture {
     private final PushMessage message = new PushMessage("synthetic-type", CONTENT, 987654);
 
     @Test
+    public void directPublishRechecksAfterLookupAndKeepsAdministrativeDelivery() {
+        PushTestClock clock = new PushTestClock();
+        message.setCorrelationId(ID);
+        message.setDeadline(PushTestClock.DEADLINE);
+        List<String> published = new ArrayList<>();
+        Devices devices = new Devices() {
+            @Override public Device getDeviceById(Integer id) {
+                if (!published.isEmpty()) clock.atDeadline();
+                return device();
+            }
+        };
+        PushSenderMqtt sender = new PushSenderMqtt("synthetic-broker", "", false, "",
+                0, null, null, devices, new PushExpiry(clock)) {
+            @Override IMqttClient createClient() {
+                return proxy(IMqttClient.class, (self, method, args) -> {
+                    if ("isConnected".equals(method.getName())) return true;
+                    if ("publish".equals(method.getName())) published.add(args[1].toString());
+                    return null;
+                });
+            }
+        };
+        sender.init();
+        sender.send(message);
+        sender.send(message);
+        sender.send(new PushMessage("admin", null, 987654));
+        assertEquals(java.util.Arrays.asList("{messageType: \"synthetic-type\", payload: " + CONTENT + "}",
+                "{messageType: \"admin\"}"), published);
+        expect(Level.WARN, ID + " stage=PUBLISH transport=MQTT targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+    }
+
+    @Test(timeout = 5000)
+    public void delayedPublishDropsStaleEnvelopesWithoutDelayingTheNextFreshOne() {
+        PushTestClock clock = new PushTestClock();
+        PushExpiry expiry = new PushExpiry(clock);
+        MqttThrottledSender worker = new MqttThrottledSender(60000, expiry);
+        List<String> published = new ArrayList<>();
+        BackgroundTaskRunnerService runner = new BackgroundTaskRunnerService() {
+            @Override public void submitTask(Runnable task) { /* drain after advancing the clock */ }
+        };
+        PushSenderMqtt sender = new PushSenderMqtt("synthetic-broker", "", false, "",
+                60000, worker, runner, new Devices(), expiry) {
+            @Override IMqttClient createClient() {
+                return proxy(IMqttClient.class, (self, method, args) -> {
+                    if ("isConnected".equals(method.getName())) return true;
+                    if ("publish".equals(method.getName())) {
+                        published.add(args[1].toString());
+                        Thread.currentThread().interrupt();
+                    }
+                    return null;
+                });
+            }
+        };
+        sender.init();
+        message.setCorrelationId(ID);
+        message.setDeadline(PushTestClock.DEADLINE);
+        sender.send(message);
+        PushMessage fresh = new PushMessage("fresh", null, 987654);
+        fresh.setDeadline(java.math.BigDecimal.valueOf(11));
+        sender.send(fresh);
+        clock.atDeadline();
+        try {
+            worker.run();
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(java.util.Collections.singletonList("{messageType: \"fresh\"}"), published);
+        expect(Level.INFO, ID + " stage=DELAYED_PUBLISH transport=MQTT targetCount=1 outcome=QUEUED");
+        expect(Level.WARN, ID + " stage=DELAYED_PUBLISH transport=MQTT targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+        expectAbsent(ID + " stage=DELAYED_PUBLISH transport=MQTT targetCount=1 outcome=PUBLISHED");
+    }
+
+    @Test
     public void failedInitializationAndUnavailableClientHideBrokerAndCredentials() {
         message.setCorrelationId(ID);
         PushSenderMqtt sender = new PushSenderMqtt("synthetic-broker:invalid", "synthetic-agent",
-                true, "synthetic-credential", 0, null, null, new Devices());
+                true, "synthetic-credential", 0, null, null, new Devices(), new PushExpiry());
         new NotificationMqttTaskModule("synthetic-broker", "1", false, "", "", sender).init();
         sender.send(message);
         expect(Level.ERROR, "errorCode=CONNECT_FAILED");
@@ -55,7 +127,7 @@ public class MqttLoggingTest extends PushLogCapture {
                 @Override public void submitTask(Runnable task) { /* run synchronously below */ }
             };
             PushSenderMqtt sender = new PushSenderMqtt("synthetic-broker", "", false, "",
-                    delayed ? 1 : 0, worker, runner, new Devices()) {
+                    delayed ? 1 : 0, worker, runner, new Devices(), new PushExpiry()) {
                 @Override IMqttClient createClient() { return client; }
             };
             sender.init();
@@ -105,7 +177,7 @@ public class MqttLoggingTest extends PushLogCapture {
         sink.setUseParentHandlers(false);
         sink.addHandler(capture);
         try {
-            new PushSenderMqtt("synthetic-broker:invalid", "", false, "", 0, null, null, null).init();
+            new PushSenderMqtt("synthetic-broker:invalid", "", false, "", 0, null, null, null, new PushExpiry()).init();
             org.eclipse.paho.client.mqttv3.logging.Logger client =
                     LoggerFactory.getLogger(LoggerFactory.MQTT_CLIENT_MSG_CAT, sink.getName());
             client.fine("client", "send", "{0}", new Object[]{CONTENT});
@@ -141,7 +213,7 @@ public class MqttLoggingTest extends PushLogCapture {
         Devices devices = new Devices() {
             @Override public Device getDeviceById(Integer id) { throw new IllegalStateException(CONTENT); }
         };
-        PushSenderMqtt mqtt = new PushSenderMqtt("synthetic-broker", "", false, "", 0, null, null, devices) {
+        PushSenderMqtt mqtt = new PushSenderMqtt("synthetic-broker", "", false, "", 0, null, null, devices, new PushExpiry()) {
             @Override IMqttClient createClient() {
                 return proxy(IMqttClient.class, (self, method, args) -> "isConnected".equals(method.getName()));
             }

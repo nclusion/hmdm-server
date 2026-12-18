@@ -28,6 +28,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.SelectKey;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -37,27 +38,33 @@ import java.util.List;
  */
 public interface NotificationMapper {
 
-    @Select("SELECT pushMessages.* " +
+    // Keep only expiry metadata for skipped rows so the DAO can log the correlation ID
+    // without fetching stale payloads or handing an expired ID to the delivery update.
+    String PENDING = "SELECT eligible.*, pushMessages.correlationId, pushMessages.deadline " +
             "FROM pendingPushes " +
             "INNER JOIN pushMessages ON pushMessages.id = pendingPushes.messageId " +
+            "LEFT JOIN LATERAL (" +
+            " SELECT pushMessages.id, pushMessages.messageType, pushMessages.deviceId, pushMessages.payload " +
+            " WHERE pushMessages.deadline IS NULL OR pushMessages.deadline > #{now}" +
+            ") eligible ON TRUE ";
+
+    @Select(PENDING +
             "INNER JOIN devices ON devices.id = pushMessages.deviceId " +
             "WHERE (devices.number = #{deviceNumber} OR devices.oldNumber = #{deviceNumber}) " +
             "AND pendingPushes.status = 0 " +
             "ORDER BY pendingPushes.createTime ASC")
-    List<PushMessage> getPendingMessagesByNumber(@Param("deviceNumber") String deviceNumber);
+    List<PushMessage> getPendingMessagesByNumber(@Param("deviceNumber") String deviceNumber, @Param("now") BigDecimal now);
 
-    @Select("SELECT pushMessages.* " +
-            "FROM pendingPushes " +
-            "INNER JOIN pushMessages ON pushMessages.id = pendingPushes.messageId " +
+    @Select(PENDING +
             "WHERE pushMessages.deviceId = #{deviceId} " +
             "AND pendingPushes.status = 0 " +
             "ORDER BY pendingPushes.createTime ASC")
-    List<PushMessage> getPendingMessagesById(@Param("deviceId") int deviceId);
+    List<PushMessage> getPendingMessagesById(@Param("deviceId") int deviceId, @Param("now") BigDecimal now);
 
     void markMessagesAsDelivered(@Param("messageIds") List<Integer> messageIds);
 
-    @Insert("INSERT INTO pushMessages (messageType, deviceId, payload, correlationId) " +
-            "VALUES (#{messageType}, #{deviceId}, #{payload}, #{correlationId})")
+    @Insert("INSERT INTO pushMessages (messageType, deviceId, payload, correlationId, deadline) " +
+            "VALUES (#{messageType}, #{deviceId}, #{payload}, #{correlationId}, #{deadline})")
     @SelectKey( statement = "SELECT currval('pushmessages_id_seq')", keyColumn = "id", keyProperty = "id", before = false, resultType = int.class )
     void insertPushMessage(PushMessage message);
 

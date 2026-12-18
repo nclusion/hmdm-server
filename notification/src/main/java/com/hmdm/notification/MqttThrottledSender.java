@@ -16,11 +16,19 @@ public class MqttThrottledSender implements Runnable {
     private BlockingQueue<MqttEnvelope> queue = new LinkedBlockingQueue<>();
     private long mqttDelay;
     private IMqttClient mqttClient;
+    private final PushExpiry expiry;
 
-    public MqttThrottledSender() {}
+    public MqttThrottledSender() {
+        this(0);
+    }
+
+    public MqttThrottledSender(long mqttDelay) {
+        this(mqttDelay, new PushExpiry());
+    }
 
     @Inject
-    public MqttThrottledSender(@Named("mqtt.message.delay") long mqttDelay) {
+    public MqttThrottledSender(@Named("mqtt.message.delay") long mqttDelay, PushExpiry expiry) {
+        this.expiry = expiry;
         this.mqttDelay = mqttDelay;
     }
 
@@ -42,6 +50,7 @@ public class MqttThrottledSender implements Runnable {
         while (true) {
             try {
                 MqttEnvelope msg = queue.take();
+                if (expiry.skip(msg.getDeadline(), msg.getCorrelationId(), Stage.DELAYED_PUBLISH)) continue;
                 if (mqttClient != null) {
                     try {
                         mqttClient.publish(msg.getAddress(), msg.getMessage());

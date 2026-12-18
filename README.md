@@ -84,6 +84,7 @@ through. HTTP 200 with status `OK` means submitted. Confirm receipt separately.
 | Missing configuration, invalid token, unavailable signing key | 401 |
 | Wrong operation, disabled or unreadable switch, denied IP | 403 |
 | Invalid JSON or targets, unknown device or another customer's device | 400 |
+| Missing, invalid or expired worker deadline | 400 |
 | Device lookup or send failure | 500 |
 
 The existing path-parameter filter returns 400 before authentication. The
@@ -136,6 +137,42 @@ without verifying the signature or using a session.
 Capture `PushWorkerFilter.isAuthenticatedWorker()` on the request thread
 before queueing anything that needs the origin later. JSON fields cannot
 set it, and the filter clears the principal when the request finishes.
+
+### Worker notification expiry
+
+Include a top-level JSON string named `deadline` in every authenticated worker
+request, for example `"deadline": "2030-01-02T03:04:05.123Z"`. Send the
+original event timestamp plus `ttl_seconds` as an ISO 8601 UTC instant. Keep
+that same value on every retry. HMDM accepts up to nine fractional digits
+and imposes no separate lifetime limit.
+
+A missing, non-string or invalid deadline returns HTTP 400. At or after the
+deadline, the worker route returns HTTP 400 with `{"errorCode":"EXPIRED"}`
+before submission. HMDM stores the original deadline separately from the
+payload. Only the authenticated worker can set it. Administrative requests
+ignore this field, and existing queued rows have no deadline.
+
+HMDM checks again before direct MQTT publication, when draining the delayed
+MQTT queue, before queueing for polling and when reading queued messages.
+Both polling responses use one time for the entire batch, including live
+long-poll messages. A failed write retries eligible messages with their
+original deadlines. A deadline can still pass during the database update,
+response handoff or network transfer itself. During a rolling upgrade, older
+instances ignore deadlines until they are replaced.
+
+A polling `SKIPPED` event with error code `EXPIRED` supersedes an earlier
+`RETURNED` event for the same message if logging took it past its deadline.
+Each instance remembers the last 1,024 distinct correlation ID and deadline
+pairs it warned about on queue reads. A retry with the same pair shares
+the warning. Eviction or restart can cause another warning. Hourly cleanup
+still targets pending rows after one hour and delivered rows after seven
+days. A later deadline cannot prolong retention.
+
+HMDM leaves device messages unchanged. The sender supplies the device's
+copy inside the payload. HMDM does not compare the two copies. A broker can
+replay a message accepted before expiry when a device reconnects. Check the
+deadline on the device before display and verify persistent-session retention
+and replay with the deployed broker and a physical device.
 
 ## Push API logging
 

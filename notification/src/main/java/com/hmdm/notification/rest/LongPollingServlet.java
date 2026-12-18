@@ -21,6 +21,7 @@
 
 package com.hmdm.notification.rest;
 
+import com.hmdm.notification.PushExpiry;
 import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushLog.Code;
 import com.hmdm.notification.PushLog.Outcome;
@@ -43,6 +44,7 @@ import javax.servlet.AsyncContext;
 import javax.servlet.AsyncEvent;
 import javax.servlet.AsyncListener;
 import javax.servlet.ServletException;
+import javax.servlet.ServletOutputStream;
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -54,6 +56,7 @@ import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
 import java.io.IOException;
 import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,6 +73,7 @@ public class LongPollingServlet extends HttpServlet {
 
     private UnsecureDAO unsecureDAO;
     private NotificationDAO notificationDAO;
+    private PushExpiry expiry;
     private PushSenderPolling pushSenderPolling;
     private String hashSecret;
     private boolean secureEnrollment;
@@ -96,7 +100,9 @@ public class LongPollingServlet extends HttpServlet {
                               PublicIPFilter publicIPFilter,
                               @Named("polling.timeout") long pollingTimeout,
                               @Named("secure.enrollment") boolean secureEnrollment,
-                              @Named("hash.secret") String hashSecret) {
+                              @Named("hash.secret") String hashSecret,
+                              PushExpiry expiry) {
+        this.expiry = expiry;
         this.unsecureDAO = unsecureDAO;
         this.notificationDAO = notificationDAO;
         this.pushSenderPolling = pushSenderPolling;
@@ -104,6 +110,18 @@ public class LongPollingServlet extends HttpServlet {
         this.hashSecret = hashSecret;
         this.pollingTimeout = pollingTimeout * 1000L;
         this.secureEnrollment = secureEnrollment;
+    }
+
+    private void filterBatch(List<PushMessage> messages) {
+        while (expiry.removeExpired(messages, Stage.LONG_POLL)) {
+            // A synchronous skip log may have taken another message past its deadline.
+        }
+    }
+
+    private static byte[] responseBody(List<PushMessage> messages) {
+        return messages.stream().map(PushMessage::toJsonString)
+                .collect(Collectors.joining(",", "{\"status\":\"OK\",\"message\":null,\"data\":[", "]}"))
+                .getBytes(StandardCharsets.UTF_8);
     }
 
     @Override
@@ -168,22 +186,17 @@ public class LongPollingServlet extends HttpServlet {
             @Override
             public void onComplete(AsyncEvent event) throws IOException {
                 List<PushMessage> messages = pushSenderPolling.getPendingMessages(event.getAsyncContext());
-                StringBuilder sb = new StringBuilder();
-                sb.append("{\"status\":\"OK\",\"message\":null,\"data\":[");
-                boolean firstEntry = true;
-                for (PushMessage m : messages) {
-                    if (firstEntry) {
-                        firstEntry = false;
-                    } else {
-                        sb.append(",");
-                    }
-                    sb.append(m.toJsonString());
-                }
-                sb.append("]}");
+                filterBatch(messages);
+                byte[] body = responseBody(messages);
                 try {
                     resp.setStatus(200);
                     resp.setContentType("application/json");
-                    resp.getOutputStream().write(sb.toString().getBytes("UTF-8"));
+                    ServletOutputStream output = resp.getOutputStream();
+                    // Serializing the batch or opening the stream can outlast a deadline.
+                    while (expiry.removeExpired(messages, Stage.LONG_POLL)) {
+                        body = responseBody(messages);
+                    }
+                    output.write(body);
                     resp.getOutputStream().flush();
                     for (PushMessage message : messages) {
                         PushLog.info(message.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.WRITTEN);
@@ -192,7 +205,8 @@ public class LongPollingServlet extends HttpServlet {
                     for (PushMessage message : messages) {
                         PushLog.failed(message.getCorrelationId(), Stage.LONG_POLL, 1, Code.WRITE_FAILED);
                     }
-                    // Put pending messages back to the database
+                    // Decide which messages to retry together, after all failure logging.
+                    filterBatch(messages);
                     for (PushMessage m : messages) {
                         try {
                             notificationDAO.send(m);

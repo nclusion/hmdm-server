@@ -61,7 +61,7 @@ public class PushApiLoggingTest extends PushLogCapture {
                 return "synthetic-known".equals(name) ? group : null;
             }
         };
-        PushApiResource api = new PushApiResource(service, devices, groups);
+        PushApiResource api = new PushApiResource(service, devices, groups, new PushExpiry());
         PushRequest request = new ObjectMapper().readValue("{\"correlationId\":\"" + ID + "\"}", PushRequest.class);
         request.setMessageType("synthetic-type");
         request.setPayload(CONTENT);
@@ -126,7 +126,7 @@ public class PushApiLoggingTest extends PushLogCapture {
             @Override public Device getDeviceByNumber(String number) { return device(); }
         };
         ApplicationHandler handler = new ApplicationHandler(new ResourceConfig()
-                .registerInstances(new PushApiResource(service, devices, null)).register(JacksonFeature.class));
+                .registerInstances(new PushApiResource(service, devices, null, new PushExpiry())).register(JacksonFeature.class));
         byte[] padding = new byte[20_000_001];
         Arrays.fill(padding, (byte) 'x');
         for (boolean nested : new boolean[]{false, true}) {

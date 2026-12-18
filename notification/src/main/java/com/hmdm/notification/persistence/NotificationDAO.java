@@ -23,11 +23,18 @@ package com.hmdm.notification.persistence;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.hmdm.notification.PushExpiry;
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.notification.persistence.mapper.NotificationMapper;
 import org.mybatis.guice.transactional.Transactional;
 
+import java.math.BigDecimal;
+import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -38,46 +45,60 @@ import java.util.stream.Collectors;
 @Singleton
 public class NotificationDAO {
 
+    private static final int WARNING_LIMIT = 1024;
+    private final LinkedHashSet<SimpleImmutableEntry<String, BigDecimal>> warned = new LinkedHashSet<>();
     private final NotificationMapper notificationMapper;
+    private final PushExpiry expiry;
 
-    /**
-     * <p>Constructs new <code>NotificationDAO</code> instance. This implementation does nothing.</p>
-     */
-    @Inject
     public NotificationDAO(NotificationMapper notificationMapper) {
-        this.notificationMapper = notificationMapper;
+        this(notificationMapper, new PushExpiry());
     }
 
-    /**
-     * <p>Gets the list of messages to be delivered to specified device. The returned messages are immediately marked as
-     * delivered.</p>
-     *
-     * @param deviceNumber a device number identifying the device.
-     * @return a list of messages to be delivered to device.
-     */
+    @Inject
+    public NotificationDAO(NotificationMapper notificationMapper, PushExpiry expiry) {
+        this.notificationMapper = notificationMapper;
+        this.expiry = expiry;
+    }
+
     @Transactional
     public List<PushMessage> getPendingMessagesForDelivery(String deviceNumber) {
-        final List<PushMessage> messages = this.notificationMapper.getPendingMessagesByNumber(deviceNumber);
-        if (!messages.isEmpty()) {
-            final List<Integer> messageIds = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
-            this.notificationMapper.markMessagesAsDelivered(messageIds);
-        }
-        return messages;
+        return deliver(notificationMapper.getPendingMessagesByNumber(deviceNumber, expiry.now()), PushLog.Stage.POLL);
     }
 
-    /**
-     * <p>Gets the list of messages to be delivered to specified device. The returned messages are immediately marked as
-     * delivered.</p>
-     *
-     * @param deviceId a device id in the database.
-     * @return a list of messages to be delivered to device.
-     */
     @Transactional
     public List<PushMessage> getPendingMessagesForDelivery(int deviceId) {
-        final List<PushMessage> messages = this.notificationMapper.getPendingMessagesById(deviceId);
-        if (!messages.isEmpty()) {
-            final List<Integer> messageIds = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
-            this.notificationMapper.markMessagesAsDelivered(messageIds);
+        return deliver(notificationMapper.getPendingMessagesById(deviceId, expiry.now()), PushLog.Stage.LONG_POLL);
+    }
+
+    private void warnOnce(PushMessage message, PushLog.Stage stage) {
+        // Expired rows expose only these two fields. Both queries share the same
+        // insertion-ordered history, which never affects delivery eligibility.
+        String id = message.getCorrelationId();
+        SimpleImmutableEntry<String, BigDecimal> key =
+                new SimpleImmutableEntry<>(id, message.getDeadline().stripTrailingZeros());
+        synchronized (warned) {
+            if (!warned.add(key)) return;
+            if (warned.size() > WARNING_LIMIT) warned.remove(warned.iterator().next());
+        }
+        PushLog.skipped(id, stage, 1, PushLog.Code.EXPIRED);
+    }
+
+    private List<PushMessage> deliver(List<PushMessage> pending, PushLog.Stage stage) {
+        Consumer<PushMessage> skipped = message -> warnOnce(message, stage);
+        List<PushMessage> messages = new ArrayList<>();
+        for (PushMessage message : pending) {
+            // The lateral join omits the ID for rows already expired at selection.
+            if (message.getId() == null && message.getDeadline() != null) {
+                skipped.accept(message);
+            } else {
+                messages.add(message);
+            }
+        }
+        while (!messages.isEmpty()) {
+            List<Integer> ids = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
+            if (expiry.removeExpired(messages, skipped)) continue;
+            notificationMapper.markMessagesAsDelivered(ids);
+            break;
         }
         return messages;
     }

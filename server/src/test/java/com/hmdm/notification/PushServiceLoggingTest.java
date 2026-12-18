@@ -27,6 +27,35 @@ public class PushServiceLoggingTest extends PushLogCapture {
     };
 
     @Test
+    public void timeSpentPublishingDoesNotStartANewLifetimeInTheOfflineQueue() {
+        PushTestClock clock = new PushTestClock();
+        List<PushMessage> stored = new ArrayList<>();
+        NotificationDAO queue = new NotificationDAO(null) {
+            @Override public int send(PushMessage message) {
+                stored.add(message);
+                return 1;
+            }
+        };
+        PushSender mqtt = new PushSender() {
+            @Override public void init() {}
+            @Override public int send(PushMessage message) {
+                clock.atDeadline();
+                return 0;
+            }
+        };
+        PushService service = new PushService(mqtt, new PushSenderPolling(queue, new PushExpiry(clock)), null, null);
+        PushMessage message = new PushMessage("broadcast", CONTENT, 987654);
+        message.setDeadline(PushTestClock.DEADLINE);
+        message.setCorrelationId(ID);
+        assertEquals(0, service.send(message));
+        assertTrue(stored.isEmpty());
+        expect(Level.WARN, ID + " stage=QUEUE transport=POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+        PushMessage admin = new PushMessage("admin", null, 987654);
+        assertEquals(1, service.send(admin));
+        assertEquals(java.util.Collections.singletonList(admin), stored);
+    }
+
+    @Test
     public void configurationFanOutSharesOneIdAcrossBothTransports() {
         DeviceDAO devices = new DeviceDAO(null, null, Guice.createInjector(), null, 0) {
             @Override public List<Device> getDeviceIdsByConfigurationId(int id) {
@@ -41,7 +70,7 @@ public class PushServiceLoggingTest extends PushLogCapture {
                 return 1;
             }
         });
-        PushSenderMqtt mqtt = new PushSenderMqtt("synthetic-broker", "", false, "", 0, null, null, null);
+        PushSenderMqtt mqtt = new PushSenderMqtt("synthetic-broker", "", false, "", 0, null, null, null, new PushExpiry());
         PushService service = new PushService(mqtt, polling, configurations, devices);
         service.notifyDevicesOnUpdate(123456);
         service.notifyDeviceOnApplicationSettingUpdate(987654);
@@ -60,7 +89,7 @@ public class PushServiceLoggingTest extends PushLogCapture {
             @Override public int send(PushMessage message) { throw new IllegalStateException(CONTENT); }
             @Override public void purgeMessages(int pending, int delivered) { throw new IllegalStateException(CONTENT); }
         };
-        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null);
+        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null, new PushExpiry());
         PushService service = new PushService(mqtt, new PushSenderPolling(queue), null, null);
         PushMessage message = new PushMessage("synthetic-type", CONTENT, 987654);
         message.setCorrelationId(ID);
@@ -86,7 +115,7 @@ public class PushServiceLoggingTest extends PushLogCapture {
                 throw new IllegalStateException(CONTENT);
             }
         };
-        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null);
+        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null, new PushExpiry());
         PushService service = new PushService(mqtt, new PushSenderPolling(queue), null, devices);
         DeviceResource resource = new DeviceResource(devices, null, service, null, null, null);
 

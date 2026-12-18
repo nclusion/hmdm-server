@@ -69,7 +69,7 @@ public class PushTransactionLoggingTest extends PushLogCapture {
                 return 1;
             }
         });
-        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null);
+        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null, new PushExpiry());
         // Drive the real interceptor without requiring JVM module access for Guice code generation.
         return new PushService(mqtt, polling, configurations, devices) {
             @Override void runInTransaction(Runnable notification) {

@@ -14,6 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.Iterator;
 
@@ -22,7 +25,15 @@ import java.util.Iterator;
 @Consumes(MediaType.APPLICATION_JSON)
 public final class WorkerPushReader implements MessageBodyReader<PushRequest> {
     public static final class Validated extends PushRequest {
-        private Validated() {}
+        private final Instant deadline;
+
+        private Validated(Instant deadline) {
+            this.deadline = deadline;
+        }
+
+        public Instant getDeadline() {
+            return deadline;
+        }
     }
 
     @Override
@@ -34,6 +45,7 @@ public final class WorkerPushReader implements MessageBodyReader<PushRequest> {
     public PushRequest readFrom(Class<PushRequest> type, Type generic, Annotation[] annotations, MediaType media,
                                 MultivaluedMap<String, String> headers, InputStream stream) {
         String id = null;
+        PushLog.Code error = PushLog.Code.INVALID_TARGET;
         try {
             JsonNode body = WorkerToken.JSON.readTree(stream);
             id = body.path("correlationId").textValue();
@@ -44,7 +56,12 @@ public final class WorkerPushReader implements MessageBodyReader<PushRequest> {
                     && !body.hasNonNull("broadcast") && !body.hasNonNull("groups")
                     && devices.isArray() && devices.size() == 1 && number != null && !number.trim().isEmpty()
                     && payload != null && validPayload(WorkerToken.JSON.readTree(payload))) {
-                PushRequest request = new Validated();
+                error = PushLog.Code.INVALID_DEADLINE;
+                String value = body.path("deadline").textValue();
+                if (value == null) throw new IllegalArgumentException();
+                OffsetDateTime deadline = OffsetDateTime.parse(value);
+                if (!ZoneOffset.UTC.equals(deadline.getOffset())) throw new IllegalArgumentException();
+                PushRequest request = new Validated(deadline.toInstant());
                 request.setCorrelationId(id);
                 request.setMessageType("broadcast");
                 request.setDeviceNumbers(Collections.singletonList(number));
@@ -54,7 +71,7 @@ public final class WorkerPushReader implements MessageBodyReader<PushRequest> {
         } catch (IOException | RuntimeException ignored) {
             // Never return a Jackson exception or its source excerpt to the caller.
         }
-        PushLog.failed(id, PushLog.Stage.API, null, PushLog.Code.INVALID_TARGET);
+        PushLog.failed(id, PushLog.Stage.API, null, error);
         throw new BadRequestException();
     }
 

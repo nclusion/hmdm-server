@@ -21,6 +21,7 @@
 
 package com.hmdm.notification.rest;
 
+import com.hmdm.notification.PushExpiry;
 import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushLog.Code;
 import com.hmdm.notification.PushLog.Outcome;
@@ -43,6 +44,7 @@ import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -58,6 +60,7 @@ public class NotificationResource {
 
     private UnsecureDAO unsecureDAO;
     private NotificationDAO notificationDAO;
+    private PushExpiry expiry;
 
     /**
      * <p>A constructor required by Swagger.</p>
@@ -69,7 +72,8 @@ public class NotificationResource {
      * <p>Constructs new <code>NotificationResource</code> instance. This implementation does nothing.</p>
      */
     @Inject
-    public NotificationResource(UnsecureDAO unsecureDAO, NotificationDAO notificationDAO) {
+    public NotificationResource(UnsecureDAO unsecureDAO, NotificationDAO notificationDAO, PushExpiry expiry) {
+        this.expiry = expiry;
         this.unsecureDAO = unsecureDAO;
         this.notificationDAO = notificationDAO;
     }
@@ -93,14 +97,20 @@ public class NotificationResource {
                 dbDevice = this.unsecureDAO.getDeviceByOldNumber(deviceNumber);
             }
             if (dbDevice != null) {
-                List<PushMessage> messages = this.notificationDAO.getPendingMessagesForDelivery(deviceNumber);
-
-                final List<PlainPushMessage> messagesToDeliver
-                        = messages.stream().map(PlainPushMessage::new).collect(Collectors.toList());
+                List<PushMessage> messages = new ArrayList<>(notificationDAO.getPendingMessagesForDelivery(deviceNumber));
+                Response response;
+                do {
+                    response = pollingResponse(messages);
+                } while (expiry.removeExpired(messages, Stage.POLL));
                 for (PushMessage message : messages) {
                     PushLog.info(message.getCorrelationId(), Stage.POLL, 1, Outcome.RETURNED);
                 }
-                return Response.OK(messagesToDeliver);
+                // Synchronous logging may have crossed a deadline. A correlated
+                // skip supersedes RETURNED for any item removed at handoff.
+                while (expiry.removeExpired(messages, Stage.POLL)) {
+                    response = pollingResponse(messages);
+                }
+                return response;
             } else {
                 PushLog.skipped(null, Stage.POLL, null, Code.DEVICE_NOT_FOUND);
                 return Response.DEVICE_NOT_FOUND_ERROR();
@@ -111,4 +121,7 @@ public class NotificationResource {
         }
     }
 
+    private static Response pollingResponse(List<PushMessage> messages) {
+        return Response.OK(messages.stream().map(PlainPushMessage::new).collect(Collectors.toList()));
+    }
 }

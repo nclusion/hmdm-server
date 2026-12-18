@@ -68,4 +68,13 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="notification-18.12.2026-02:00" author="nclusion" context="common">
+        <sql>
+            ALTER TABLE pushMessages ADD COLUMN deadline NUMERIC(26,9);
+        </sql>
+        <rollback>
+            ALTER TABLE pushMessages DROP COLUMN deadline;
+        </rollback>
+    </changeSet>
+
 </databaseChangeLog>
