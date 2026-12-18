@@ -32,6 +32,8 @@ import com.hmdm.persistence.GroupDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.persistence.domain.DeviceSearchRequest;
 import com.hmdm.persistence.domain.Group;
+import com.hmdm.push.PushWorkerFilter;
+import com.hmdm.push.WorkerPushReader;
 import com.hmdm.rest.json.PushRequest;
 import com.hmdm.rest.json.Response;
 import com.hmdm.security.SecurityContext;
@@ -111,6 +113,9 @@ public class PushApiResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response sendPush(PushRequest pushRequest) {
         String id = PushLog.correlationId(pushRequest == null ? null : pushRequest.getCorrelationId());
+        if (PushWorkerFilter.isAuthenticatedWorker()) {
+            return sendWorkerPush(pushRequest, id);
+        }
         try {
             if (!SecurityContext.get().hasPermission("push_api")) {
                 PushLog.failed(id, Stage.API, null, Code.FORBIDDEN);
@@ -129,6 +134,37 @@ public class PushApiResource {
             return Response.OK();
         } catch (Exception e) {
             throw PushLog.failure(id, Stage.API, null, Code.SEND_FAILED);
+        }
+    }
+
+    private Response sendWorkerPush(PushRequest request, String id) {
+        // Fail closed if a different entity provider ever binds this request.
+        if (!(request instanceof WorkerPushReader.Validated)) {
+            PushLog.failed(id, Stage.API, null, Code.INVALID_TARGET);
+            throw new BadRequestException();
+        }
+        Device device;
+        try {
+            device = deviceDAO.getDeviceByNumber(request.getDeviceNumbers().get(0));
+        } catch (com.hmdm.security.SecurityException denied) {
+            device = null;
+        } catch (RuntimeException failure) {
+            PushLog.failed(id, Stage.API, null, Code.LOOKUP_FAILED);
+            throw new InternalServerErrorException();
+        }
+        if (device == null) {
+            PushLog.failed(id, Stage.API, null, Code.DEVICE_NOT_FOUND);
+            throw new BadRequestException();
+        }
+        try {
+            PushMessage message = new PushMessage("broadcast", request.getPayload(), device.getId());
+            message.setCorrelationId(id);
+            pushService.send(message);
+            PushLog.info(id, Stage.API, 1, Outcome.SUBMITTED);
+            return Response.OK();
+        } catch (Exception failure) {
+            PushLog.failed(id, Stage.API, null, Code.SEND_FAILED);
+            throw new InternalServerErrorException();
         }
     }
 

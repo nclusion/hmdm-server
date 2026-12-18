@@ -66,3 +66,10 @@ smtp.starttls=0
 smtp.username=myacct@example.com
 smtp.password=skcbh252235as
 smtp.from=noreply@example.com
+
+# Optional restricted push worker. See README for the separate access switch.
+push.worker.environment=
+push.worker.audience=
+push.worker.subject=
+push.worker.customer.id=
+push.worker.packages=

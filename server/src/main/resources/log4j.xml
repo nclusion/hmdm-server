@@ -37,6 +37,7 @@
     <logger name="com.hmdm.plugin.persistence.mapper.PluginMapper"><level value="OFF"/></logger>
     <logger name="com.hmdm.persistence.mapper.DeviceMapper"><level value="OFF"/></logger>
     <logger name="com.hmdm.persistence.mapper.UserMapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.persistence.mapper.PushWorkerAccessMapper"><level value="OFF"/></logger>
     <logger name="com.hmdm.persistence.mapper.ConfigurationMapper"><level value="OFF"/></logger>
     <logger name="org.apache.ibatis"><level value="WARN"/></logger>
     <logger name="org.mybatis.guice"><level value="WARN"/></logger>

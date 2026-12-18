@@ -69,11 +69,24 @@ public abstract class PushLogCapture {
         assertFalse(output.toString().contains("synthetic"));
         for (String line : output.toString().split("\\R")) {
             if (!line.isEmpty()) {
+                if (line.matches("stage=WORKER_ACCESS outcome=(DENIED|RESTORED)")) continue;
                 assertTrue(line, line.matches("(correlationId=[0-9a-fA-F-]{36} stage=[A-Z_]+"
                         + "|stage=(AUTH|IP_FILTER|PLUGIN_ACCESS|REQUEST)) transport=[A-Z_]+"
                         + "( targetCount=[0-9]+)? outcome=[A-Z_]+( errorCode=[A-Z_]+)?"));
             }
         }
+    }
+
+    void expectWorkerAccessEvents(String... outcomes) {
+        StringBuilder expected = new StringBuilder();
+        if (Level.INFO.isGreaterOrEqual(level)) {
+            for (String outcome : outcomes) expected.append("stage=WORKER_ACCESS outcome=").append(outcome).append('\n');
+        }
+        StringBuilder events = new StringBuilder();
+        for (String line : output.toString().split("\\R")) {
+            if (line.contains("stage=WORKER_ACCESS")) events.append(line).append('\n');
+        }
+        assertEquals(expected.toString(), events.toString());
     }
 
     void expect(Level severity, String text) {

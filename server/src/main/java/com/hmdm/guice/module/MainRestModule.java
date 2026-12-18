@@ -3,6 +3,7 @@ package com.hmdm.guice.module;
 import com.google.inject.servlet.ServletModule;
 import com.hmdm.plugin.rest.PluginAccessFilter;
 import com.hmdm.rest.filter.ApiOriginFilter;
+import com.hmdm.push.PushWorkerFilter;
 import com.hmdm.rest.filter.PublicIPFilter;
 
 /**
@@ -22,6 +23,7 @@ public class MainRestModule extends ServletModule {
         this.filter("/rest/*").through(ApiOriginFilter.class);
         // Deprecated and shouldn't be used
         this.filter("/api/*").through(ApiOriginFilter.class);
+        this.filter("/*").through(PushWorkerFilter.class);
     }
 
 }
