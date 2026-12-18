@@ -8,6 +8,9 @@ import com.hmdm.persistence.ConfigurationDAO;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.Configuration;
 import com.hmdm.persistence.domain.Device;
+import com.hmdm.persistence.mapper.DeviceMapper;
+import com.hmdm.rest.resource.ConfigurationResource;
+import com.hmdm.rest.resource.DeviceResource;
 import org.apache.log4j.Level;
 import org.junit.Test;
 
@@ -66,5 +69,51 @@ public class PushServiceLoggingTest extends PushLogCapture {
         expect(Level.ERROR, ID + " stage=QUEUE");
         new NotificationTaskModule.MessagePurgeWorker(queue).run();
         expect(Level.ERROR, "errorCode=PURGE_FAILED");
+    }
+
+    @Test
+    public void deviceResourceKeepsAccessAndQueueFailuresPrivate() {
+        asAdmin();
+        Device target = device();
+        target.setCustomerId(654321);
+        DeviceMapper mapper = proxy(DeviceMapper.class, (self, method, args) -> target);
+        DeviceDAO devices = new DeviceDAO(mapper, null, Guice.createInjector(), null, 0);
+        List<String> attempts = new ArrayList<>();
+        NotificationDAO queue = new NotificationDAO(null) {
+            @Override public int send(PushMessage message) {
+                attempts.add(message.getCorrelationId());
+                throw new IllegalStateException(CONTENT);
+            }
+        };
+        PushSenderMqtt mqtt = new PushSenderMqtt("", "", false, "", 0, null, null, null);
+        PushService service = new PushService(mqtt, new PushSenderPolling(queue), null, devices);
+        DeviceResource resource = new DeviceResource(devices, null, service, null, null, null);
+
+        assertEquals("error.internal.server", resource.notifyDevicesOnUpdate(target.getId()).getMessage());
+        assertTrue(attempts.isEmpty());
+        expect(Level.ERROR, "stage=SETTINGS transport=INTERNAL targetCount=1 outcome=FAILED errorCode=FORBIDDEN");
+
+        target.setCustomerId(123456);
+        assertEquals("error.internal.server", resource.notifyDevicesOnUpdate(target.getId()).getMessage());
+        assertEquals(1, attempts.size());
+        expect(Level.ERROR, attempts.get(0) + " stage=QUEUE");
+    }
+
+    private final ConfigurationDAO failingLookup = new ConfigurationDAO(null, null, null, null, "", null) {
+        @Override public Configuration getConfigurationByName(String name) { return null; }
+        @Override public void updateConfiguration(Configuration configuration) {}
+        @Override public Configuration getConfigurationById(Integer id) { throw new IllegalStateException(CONTENT); }
+    };
+
+    @Test
+    public void configurationResourceKeepsNotificationLookupFailurePrivate() {
+        asAdmin();
+        Configuration configuration = new Configuration();
+        configuration.setId(987654);
+        configuration.setName("synthetic-configuration");
+        PushService service = new PushService(null, null, failingLookup, null);
+        ConfigurationResource resource = new ConfigurationResource(failingLookup, null, service, null, null, "");
+        assertEquals("error.internal.server", resource.updateConfiguration(configuration).getMessage());
+        expect(Level.ERROR, "stage=SETTINGS transport=INTERNAL outcome=FAILED errorCode=LOOKUP_FAILED");
     }
 }

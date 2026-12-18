@@ -36,6 +36,7 @@ import javax.ws.rs.core.MediaType;
 
 import javax.inject.Named;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushService;
 import com.hmdm.persistence.*;
 import com.hmdm.persistence.domain.ApplicationVersion;
@@ -478,7 +479,6 @@ public class ApplicationResource {
                 request.getConfigurations().removeIf(c ->
                         user.getConfigurations().stream().filter(uc -> uc.getId() == c.getConfigurationId()).findFirst() == null);
             }
-            logger.info("Application configurations updated by user " + SecurityContext.get().getCurrentUserName());
             this.applicationDAO.updateApplicationConfigurations(request);
 
             for (ApplicationConfigurationLink configurationLink : request.getConfigurations()) {
@@ -488,6 +488,8 @@ public class ApplicationResource {
             }
 
             return Response.OK();
+        } catch (PushLog.Failure e) {
+            return Response.INTERNAL_ERROR();
         } catch (Exception e) {
             logger.error("Unexpected error when updating application configurations", e);
             return Response.INTERNAL_ERROR();
@@ -516,8 +518,6 @@ public class ApplicationResource {
                 request.getConfigurations().removeIf(c ->
                         user.getConfigurations().stream().filter(uc -> uc.getId() == c.getConfigurationId()).findFirst() == null);
             }
-            logger.info("Application version configurations updated by user " +
-                    SecurityContext.get().getCurrentUserName());
             this.applicationDAO.updateApplicationVersionConfigurations(request, user);
             for (ApplicationVersionConfigurationLink configurationLink : request.getConfigurations()) {
                 if (configurationLink.isNotify()) {
@@ -526,6 +526,8 @@ public class ApplicationResource {
             }
 
             return Response.OK();
+        } catch (PushLog.Failure e) {
+            return Response.INTERNAL_ERROR();
         } catch (Exception e) {
             logger.error("Unexpected error when updating application configurations", e);
             return Response.INTERNAL_ERROR();

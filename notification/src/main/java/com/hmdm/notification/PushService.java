@@ -11,6 +11,7 @@ import com.hmdm.persistence.domain.Device;
 import org.mybatis.guice.transactional.Transactional;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 @Singleton
 public class PushService {
@@ -35,9 +36,8 @@ public class PushService {
         try {
             return pushSenderPolling.send(message);
         } catch (RuntimeException e) {
-            PushLog.failed(message.getCorrelationId(), PushLog.Stage.QUEUE, 1, PushLog.Code.SEND_FAILED);
-            // Configuration callers log propagated exceptions. Preserve failure without the SQL or payload.
-            throw new IllegalStateException("Push queue operation failed");
+            throw PushLog.failure(message.getCorrelationId(), PushLog.Stage.QUEUE, 1,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.SEND_FAILED);
         }
     }
 
@@ -48,11 +48,12 @@ public class PushService {
      */
     @Transactional
     public void notifyDevicesOnUpdate(Integer configurationId) {
-        final Configuration configuration = this.configurationDAO.getConfigurationById(configurationId);
+        String id = PushLog.correlationId(null);
+        final Configuration configuration = lookupSettingsTargets(id, null,
+                () -> this.configurationDAO.getConfigurationById(configurationId));
         if (configuration != null) {
-            final List<Device> devices
-                    = this.deviceDAO.getDeviceIdsByConfigurationId(configurationId);
-            String id = PushLog.correlationId(null);
+            final List<Device> devices = lookupSettingsTargets(id, null,
+                    () -> this.deviceDAO.getDeviceIdsByConfigurationId(configurationId));
             devices.forEach(device -> {
                 PushMessage message = new PushMessage();
                 message.setCorrelationId(id);
@@ -91,13 +92,24 @@ public class PushService {
      * @param messageType Message type
      */
     public void sendSimpleMessage(Integer deviceId, String messageType) {
-        final Device dbDevice = this.deviceDAO.getDeviceById(deviceId);
+        String id = PushLog.correlationId(null);
+        final Device dbDevice = lookupSettingsTargets(id, 1, () -> this.deviceDAO.getDeviceById(deviceId));
         if (dbDevice != null) {
             PushMessage message = new PushMessage();
+            message.setCorrelationId(id);
             message.setDeviceId(dbDevice.getId());
             message.setMessageType(messageType);
 
             this.send(message);
+        }
+    }
+
+    public static <T> T lookupSettingsTargets(String id, Integer count, Supplier<T> lookup) {
+        try {
+            return lookup.get();
+        } catch (RuntimeException e) {
+            throw PushLog.failure(id, PushLog.Stage.SETTINGS, count,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.LOOKUP_FAILED);
         }
     }
 }

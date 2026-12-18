@@ -38,6 +38,7 @@ import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushService;
 import com.hmdm.persistence.*;
 import com.hmdm.persistence.domain.*;
@@ -263,6 +264,8 @@ public class DeviceResource {
 
                 return Response.OK();
             }
+        } catch (PushLog.Failure e) {
+            return Response.ERROR();
         } catch (Exception e) {
             log.error("Unexpected error when saving/creating device", e);
             return Response.ERROR();
@@ -411,7 +414,9 @@ public class DeviceResource {
             this.pushService.notifyDeviceOnApplicationSettingUpdate(id);
             return Response.OK();
         } catch (Exception e) {
-            log.error("Failed to send notification on application settings update to device #{}", id, e);
+            if (!(e instanceof PushLog.Failure)) {
+                PushLog.failed(null, PushLog.Stage.SETTINGS, 1, PushLog.Code.SEND_FAILED);
+            }
             return Response.INTERNAL_ERROR();
         }
     }

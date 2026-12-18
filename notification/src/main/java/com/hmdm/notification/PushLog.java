@@ -16,7 +16,7 @@ public final class PushLog {
     public enum Stage {
         API("HTTP"), QUEUE("POLLING"), POLL("POLLING"), LONG_POLL("LONG_POLLING"),
         BROKER("MQTT"), PUBLISH("MQTT"), DELAYED_PUBLISH("MQTT"),
-        ADMIN("HTTP"), TEXT("HTTP"), SCHEDULE("INTERNAL"), HISTORY("HTTP"), PURGE("INTERNAL");
+        ADMIN("HTTP"), TEXT("HTTP"), SCHEDULE("INTERNAL"), SETTINGS("INTERNAL"), HISTORY("HTTP"), PURGE("INTERNAL");
 
         private final String transport;
 

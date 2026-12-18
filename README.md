@@ -50,10 +50,12 @@ Keep the same ID for retries. Never derive it from the message, recipient,
 device or credentials. It has no effect on authorization or deduplication.
 
 The server generates a random ID for missing, non-string or malformed IDs and for
-administrative sends. One operation shares an ID across targets, the polling
-queue, requeues and immediate or delayed MQTT publication. Older queued rows
-without an ID get one when read. Device messages and API responses are
-unchanged. A submission or successful write does not confirm device receipt.
+administrative sends. An API send, plugin message or configuration notification
+shares an ID across its targets. Settings updates that loop over individual
+device or configuration notifications start a new operation for each call.
+Each ID follows the polling queue, requeues and immediate or delayed MQTT
+publication. Older queued rows without an ID get one when read. Device
+messages and API responses are unchanged. A submission or successful write does not confirm device receipt.
 
 Use `PushLog` for every message type. The layout supplies the timestamp.
 Events can include only the correlation ID, stage, transport, target count,
