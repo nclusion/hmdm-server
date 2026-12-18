@@ -96,7 +96,9 @@ public class PushApiLoggingTest extends PushLogCapture {
         assertEquals(ID, sent.get(1).getCorrelationId());
         request.setBroadcast(false);
         request.setDeviceNumbers(Collections.singletonList("synthetic-failure"));
-        assertNotEquals(Response.ResponseStatus.OK, api.sendPush(request).getStatus());
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> api.sendPush(request));
+        assertFalse(failure.toString().contains("synthetic"));
+        assertNull(failure.getCause());
         expect(Level.ERROR, ID + " stage=API transport=HTTP outcome=FAILED errorCode=SEND_FAILED");
     }
 }

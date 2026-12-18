@@ -6,6 +6,7 @@ import com.hmdm.notification.PushLog.Code;
 import com.hmdm.notification.PushLog.Outcome;
 import com.hmdm.notification.PushLog.Stage;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
+import org.eclipse.paho.client.mqttv3.MqttException;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -32,34 +33,32 @@ public class MqttThrottledSender implements Runnable {
             queue.put(msg);
             PushLog.info(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Outcome.QUEUED);
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             PushLog.failed(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Code.INTERRUPTED);
         }
     }
 
     @Override
     public void run() {
-        try {
-            while (!Thread.currentThread().isInterrupted()) {
-                publish(queue.take());
+        while (true) {
+            try {
+                MqttEnvelope msg = queue.take();
+                if (mqttClient != null) {
+                    try {
+                        mqttClient.publish(msg.getAddress(), msg.getMessage());
+                        PushLog.info(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Outcome.PUBLISHED);
+                    } catch (MqttException e) {
+                        PushLog.failed(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Code.PUBLISH_FAILED);
+                        continue;
+                    } catch (RuntimeException e) {
+                        throw PushLog.failure(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Code.PUBLISH_FAILED);
+                    }
+                } else {
+                    PushLog.failed(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Code.UNAVAILABLE);
+                }
                 Thread.sleep(mqttDelay);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    private void publish(MqttEnvelope msg) {
-        String id = msg.getCorrelationId();
-        try {
-            if (mqttClient == null || !mqttClient.isConnected()) {
-                PushLog.failed(id, Stage.DELAYED_PUBLISH, 1, Code.UNAVAILABLE);
+            } catch (InterruptedException e) {
                 return;
             }
-            mqttClient.publish(msg.getAddress(), msg.getMessage());
-            PushLog.info(id, Stage.DELAYED_PUBLISH, 1, Outcome.PUBLISHED);
-        } catch (Exception e) {
-            PushLog.failed(id, Stage.DELAYED_PUBLISH, 1, Code.PUBLISH_FAILED);
         }
     }
 }

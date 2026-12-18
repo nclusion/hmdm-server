@@ -48,7 +48,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class PushScheduleTaskModule implements PluginTaskModule {
 
-
     /**
      * <p>An interface to push message records persistence.</p>
      */
@@ -106,7 +105,7 @@ public class PushScheduleTaskModule implements PluginTaskModule {
     public void sendScheduledMessages() {
         try {
             List<PluginPushSchedule> taskList = pushScheduleDAO.findMatchingTime();
-            taskList.forEach(this::sendScheduledMessage);
+            taskList.forEach(task -> sendScheduledMessage(task));
         } catch (Exception e) {
             PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
         }
@@ -114,14 +113,6 @@ public class PushScheduleTaskModule implements PluginTaskModule {
 
     public void sendScheduledMessage(PluginPushSchedule task) {
         String id = PushLog.correlationId(null);
-        try {
-            sendScheduledMessage(task, id);
-        } catch (Exception e) {
-            PushLog.failed(id, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
-        }
-    }
-
-    private void sendScheduledMessage(PluginPushSchedule task, String id) {
         List<PluginPushMessage> messages = new LinkedList<>();
         List<Device> devices = new LinkedList<>();
 
@@ -158,7 +149,7 @@ public class PushScheduleTaskModule implements PluginTaskModule {
 
     }
 
-    private void sendSingleMessage(PluginPushMessage message, String id) {
+    private boolean sendSingleMessage(PluginPushMessage message, String id) {
         try {
             this.pushDAO.insertRawMessage(message);
 
@@ -171,9 +162,11 @@ public class PushScheduleTaskModule implements PluginTaskModule {
             this.pushService.send(pushMessage);
 
             PushLog.info(id, Stage.SCHEDULE, 1, Outcome.SUBMITTED);
+            return true;
 
         } catch (Exception e) {
             PushLog.failed(id, Stage.SCHEDULE, 1, Code.SEND_FAILED);
+            return false;
         }
     }
 }

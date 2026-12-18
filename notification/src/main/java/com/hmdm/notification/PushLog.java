@@ -48,6 +48,22 @@ public final class PushLog {
         LOG.error("{} outcome=FAILED errorCode={}", metadata(id, stage, targets), code);
     }
 
+    // Keep the original failure boundary without giving upstream loggers a raw cause or stack.
+    public static Failure failure(String id, Stage stage, Integer targets, Code code) {
+        String event = metadata(id, stage, targets) + " outcome=FAILED errorCode=" + code;
+        LOG.error(event);
+        return new Failure(event, code);
+    }
+
+    public static final class Failure extends RuntimeException {
+        public final Code code;
+
+        private Failure(String event, Code code) {
+            super(event, null, false, false);
+            this.code = code;
+        }
+    }
+
     private static String metadata(String id, Stage stage, Integer targets) {
         return "correlationId=" + correlationId(id) + " stage=" + stage + " transport=" + stage.transport
                 + (targets == null ? "" : " targetCount=" + targets);

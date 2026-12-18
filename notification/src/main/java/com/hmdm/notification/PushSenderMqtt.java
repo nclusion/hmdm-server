@@ -94,6 +94,7 @@ public class PushSenderMqtt implements PushSender {
     @Override
     public int send(PushMessage message) {
         String id = message.getCorrelationId();
+        Device device;
         try {
             if (client == null || !client.isConnected()) {
                 if (serverUri != null && !serverUri.isEmpty()) {
@@ -102,11 +103,15 @@ public class PushSenderMqtt implements PushSender {
                 return 0;
             }
             // Scheduled tasks have no signed-in user.
-            Device device = unsecureDAO.getDeviceById(message.getDeviceId());
-            if (device == null) {
-                PushLog.skipped(id, Stage.PUBLISH, 1, Code.DEVICE_NOT_FOUND);
-                return 0;
-            }
+            device = unsecureDAO.getDeviceById(message.getDeviceId());
+        } catch (RuntimeException e) {
+            throw PushLog.failure(id, Stage.PUBLISH, 1, Code.LOOKUP_FAILED);
+        }
+        if (device == null) {
+            PushLog.skipped(id, Stage.PUBLISH, 1, Code.DEVICE_NOT_FOUND);
+            return 0;
+        }
+        try {
             String strMessage = "{messageType: \"" + message.getMessageType() + "\"";
             if (message.getPayload() != null) {
                 strMessage += ", payload: " + message.getPayload();

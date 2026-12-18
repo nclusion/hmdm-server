@@ -1,7 +1,9 @@
 package com.hmdm.notification;
 
 import com.hmdm.notification.guice.module.NotificationMqttTaskModule;
+import com.hmdm.notification.persistence.NotificationDAO;
 import com.hmdm.notification.persistence.domain.PushMessage;
+import com.hmdm.persistence.domain.Device;
 import com.hmdm.util.BackgroundTaskRunnerService;
 import org.apache.log4j.Level;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
@@ -77,11 +79,11 @@ public class MqttLoggingTest extends PushLogCapture {
     }
 
     @Test
-    public void interruptedEnqueuePreservesInterruptAndHidesMessage() {
+    public void interruptedEnqueueKeepsOriginalInterruptHandlingAndHidesMessage() {
         Thread.currentThread().interrupt();
         try {
             new MqttThrottledSender().send(new MqttEnvelope(DEVICE, new MqttMessage(CONTENT.getBytes()), ID));
-            assertTrue(Thread.currentThread().isInterrupted());
+            assertFalse(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
         }
@@ -121,8 +123,8 @@ public class MqttLoggingTest extends PushLogCapture {
         MqttThrottledSender worker = new MqttThrottledSender(1);
         worker.setClient(proxy(IMqttClient.class, (self, method, args) -> {
             Thread.currentThread().interrupt();
-            assertEquals("isConnected", method.getName());
-            return false;
+            assertEquals("publish", method.getName());
+            throw new MqttException(new IOException(CONTENT));
         }));
         worker.send(new MqttEnvelope(DEVICE, new MqttMessage(CONTENT.getBytes()), ID));
         try {
@@ -130,6 +132,28 @@ public class MqttLoggingTest extends PushLogCapture {
         } finally {
             Thread.interrupted();
         }
-        expect(Level.ERROR, ID + " stage=DELAYED_PUBLISH transport=MQTT targetCount=1 outcome=FAILED errorCode=UNAVAILABLE");
+        expect(Level.ERROR, ID + " stage=DELAYED_PUBLISH transport=MQTT targetCount=1 outcome=FAILED errorCode=PUBLISH_FAILED");
+    }
+
+    @Test
+    public void lookupFailureAbortsSubmissionBeforePolling() {
+        message.setCorrelationId(ID);
+        Devices devices = new Devices() {
+            @Override public Device getDeviceById(Integer id) { throw new IllegalStateException(CONTENT); }
+        };
+        PushSenderMqtt mqtt = new PushSenderMqtt("synthetic-broker", "", false, "", 0, null, null, devices) {
+            @Override IMqttClient createClient() {
+                return proxy(IMqttClient.class, (self, method, args) -> "isConnected".equals(method.getName()));
+            }
+        };
+        mqtt.init();
+        PushSenderPolling polling = new PushSenderPolling(new NotificationDAO(null) {
+            @Override public int send(PushMessage m) { fail("Must not enqueue after lookup failure"); return 0; }
+        });
+        PushService service = new PushService(mqtt, polling, null, null);
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> service.send(message));
+        assertFalse(failure.toString().contains("synthetic"));
+        assertNull(failure.getCause());
+        expect(Level.ERROR, ID + " stage=PUBLISH transport=MQTT targetCount=1 outcome=FAILED errorCode=LOOKUP_FAILED");
     }
 }

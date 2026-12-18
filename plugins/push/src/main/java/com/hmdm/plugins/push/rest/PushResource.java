@@ -66,7 +66,6 @@ import java.util.List;
 @Api(tags = {"Push messaging plugin"})
 public class PushResource {
 
-
     /**
      * <p>An interface to push message records persistence.</p>
      */
@@ -236,21 +235,25 @@ public class PushResource {
         }
     }
 
-    private void sendSingleMessage(PluginPushMessage message, String id) {
-        try {
-            this.pushDAO.insertMessage(message);
+    private boolean sendSingleMessage(PluginPushMessage message, String id) {
+         try {
+             this.pushDAO.insertMessage(message);
 
-            PushMessage pushMessage = new PushMessage();
-            pushMessage.setCorrelationId(id);
-            pushMessage.setDeviceId(message.getDeviceId());
-            pushMessage.setMessageType(message.getMessageType());
-            pushMessage.setPayload(message.getPayload());
+             PushMessage pushMessage = new PushMessage();
+             pushMessage.setCorrelationId(id);
+             pushMessage.setDeviceId(message.getDeviceId());
+             pushMessage.setMessageType(message.getMessageType());
+             pushMessage.setPayload(message.getPayload());
 
-            this.pushService.send(pushMessage);
-            PushLog.info(id, Stage.ADMIN, 1, Outcome.SUBMITTED);
-        } catch (Exception e) {
-            PushLog.failed(id, Stage.ADMIN, 1, Code.SEND_FAILED);
-        }
+             this.pushService.send(pushMessage);
+
+             PushLog.info(id, Stage.ADMIN, 1, Outcome.SUBMITTED);
+             return true;
+
+         } catch (Exception e) {
+             PushLog.failed(id, Stage.ADMIN, 1, Code.SEND_FAILED);
+             return false;
+         }
     }
 
     // =================================================================================================================
@@ -273,8 +276,7 @@ public class PushResource {
             this.pushDAO.deleteMessage(id);
             return Response.OK();
         } catch (Exception e) {
-            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
-            return Response.INTERNAL_ERROR();
+            throw PushLog.failure(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
         }
     }
 

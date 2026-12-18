@@ -111,4 +111,37 @@ public class AdminPushLoggingTest extends PushLogCapture {
         text.setMessage(CONTENT);
         assertFalse((task.toString() + push + text).contains("synthetic"));
     }
+
+    @Test
+    public void historyDeletesStillPropagateFailures() {
+        asAdmin();
+        PushDAO pushes = new PushDAO(null) {
+            @Override public void deleteMessage(int id) { throw new IllegalStateException(CONTENT); }
+        };
+        MessagingDAO texts = new MessagingDAO(null) {
+            @Override public void deleteMessage(int id) { throw new IllegalStateException(CONTENT); }
+        };
+        PushResource push = new PushResource(pushes, null, null, null, null, null);
+        MessagingResource text = new MessagingResource(texts, null, null, null, null);
+        RuntimeException first = assertThrows(RuntimeException.class, () -> push.removeMessage(1));
+        RuntimeException second = assertThrows(RuntimeException.class, () -> text.removeDevice(1));
+        for (RuntimeException failure : new RuntimeException[]{first, second}) {
+            assertFalse(failure.toString().contains("synthetic"));
+            assertNull(failure.getCause());
+        }
+    }
+
+    @Test
+    public void failedTaskLookupStopsTheSchedulingPass() {
+        PluginPushSchedule next = new PluginPushSchedule();
+        next.setScope("device");
+        PushScheduleDAO schedules = new PushScheduleDAO(null) {
+            @Override public List<PluginPushSchedule> findMatchingTime() {
+                return java.util.Arrays.asList(new PluginPushSchedule(), next);
+            }
+        };
+        new PushScheduleTaskModule(history, null, schedules, service, null).sendScheduledMessages();
+        assertTrue(sent.isEmpty());
+        expect(Level.ERROR, "errorCode=SCHEDULE_FAILED");
+    }
 }

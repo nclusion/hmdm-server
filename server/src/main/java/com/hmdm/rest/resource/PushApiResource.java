@@ -112,7 +112,7 @@ public class PushApiResource {
     public Response sendPush(PushRequest pushRequest) {
         String id = PushLog.correlationId(pushRequest == null ? null : pushRequest.getCorrelationId());
         try {
-            if (SecurityContext.get() == null || !SecurityContext.get().hasPermission("push_api")) {
+            if (!SecurityContext.get().hasPermission("push_api")) {
                 PushLog.failed(id, Stage.API, null, Code.FORBIDDEN);
                 return Response.PERMISSION_DENIED();
             }
@@ -128,8 +128,7 @@ public class PushApiResource {
             }
             return Response.OK();
         } catch (Exception e) {
-            PushLog.failed(id, Stage.API, null, Code.SEND_FAILED);
-            return Response.INTERNAL_ERROR();
+            throw PushLog.failure(id, Stage.API, null, Code.SEND_FAILED);
         }
     }
 
