@@ -16,6 +16,7 @@ import java.util.function.Function;
 
 /** Verifies a compact Google ID token. No token field selects an algorithm or a key URL. */
 public final class WorkerToken {
+    static final int MAX_LENGTH = 8192;
     static final ObjectMapper JSON = new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -28,6 +29,7 @@ public final class WorkerToken {
     }
 
     public boolean valid(String token, String audience, String subject) {
+        if (token == null || token.length() > MAX_LENGTH) return false;
         try {
             String[] parts = token.split("\\.", -1);
             if (parts.length != 3) return false;

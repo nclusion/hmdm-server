@@ -67,6 +67,9 @@ on success, 403 for insufficient privileges and 503 if the switch cannot be
 updated. Each authenticated worker request reads the shared database row.
 The change applies to the next request, including an already-issued token,
 and persists across restarts. It does not cancel sends already in progress.
+Each successful control write emits one INFO event with stage `WORKER_ACCESS`
+and outcome `DENIED` or `RESTORED`. The log layout supplies the time. The
+event omits the actor, and the audit plugin records neither control.
 
 Use JSON with `messageType` equal to `broadcast`, exactly one string in
 `deviceNumbers`, and a string `payload` encoding a JSON object. Omit `groups`
@@ -88,15 +91,28 @@ worker verifier accepts RS256, either Google issuer spelling, and a lifetime
 of at most one hour. Expiration is strict. Issued-at and optional not-before
 times allow 60 seconds of clock skew. Signing keys come from Google's HTTPS
 JWKS endpoint. Cache lifetime follows max-age less Age, capped at one day.
-An unknown key or expired cache can trigger one refresh per minute per
-instance. Fetch failure never extends a key's lifetime.
+Refresh on expiry, even when the previous response had less than a minute
+of freshness left. Concurrent requests share the refresh. While the cache
+is fresh, an unknown key can trigger a fetch at most once per minute per
+instance. After a failed fetch, wait one minute to retry. Never use expired
+keys or extend freshness on failure.
 
-Native HMDM tokens and ordinary sessions retain their own authorization.
-The server reserves non-native JWT-shaped bearer input for worker verification,
-including malformed compact tokens. Ambiguous credentials are rejected.
-An empty or opaque non-JWT bearer value retains the existing session behavior.
-Use `PushWorkerFilter.isAuthenticatedWorker()` on the request thread to
-identify the authenticated origin before dispatch. JSON fields cannot set it.
+The worker filter recognizes a compact bearer value by three nonempty
+dot-separated parts and a Base64URL header that decodes to a JSON object.
+Native HMDM tokens keep their existing authentication. Other compact values
+must pass worker verification and never fall back to a session. Combining
+a worker credential with another credential also fails. Opaque values,
+including one or two segments, keep the existing session behavior.
+
+The worker credential limit is 8,192 ASCII characters excluding the bearer
+prefix. This leaves room for the RSA signature and several kilobytes of
+optional claims. The filter checks length first and inspects only the shape
+and header of oversized values. Oversized compact credentials are rejected
+without verifying the signature or using a session.
+
+Capture `PushWorkerFilter.isAuthenticatedWorker()` on the request thread
+before queueing anything that needs the origin later. JSON fields cannot
+set it, and the filter clears the principal when the request finishes.
 
 ## Push API logging
 

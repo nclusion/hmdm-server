@@ -1,6 +1,8 @@
 package com.hmdm.push;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.hmdm.notification.PushLog;
 import com.hmdm.persistence.domain.User;
 import com.hmdm.persistence.domain.UserRole;
@@ -24,7 +26,10 @@ import java.util.regex.Pattern;
 
 @Singleton
 public final class PushWorkerFilter implements Filter {
-    private static final Pattern BEARER = Pattern.compile("(?i)(?:^|,)\\s*Bearer[ \\t]+(.+)$");
+    private static final Pattern BEARER = Pattern.compile("(?i)(?:^|,)\\s*Bearer[ \\t]+([^,]+)");
+    // Duplicate header fields must reach strict verification, never the session fallback.
+    private static final ObjectReader HEADER = WorkerToken.JSON.copy()
+            .disable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).reader();
     private static final String AUTH = "Authorization";
     private final WorkerPolicy policy;
     private final WorkerToken verifier;
@@ -102,30 +107,44 @@ public final class PushWorkerFilter implements Filter {
         }
     }
 
-    // Only opaque input and the native HMDM token format can continue to session authentication.
     private static String workerBearer(HttpServletRequest request) {
         Enumeration<String> headers = request.getHeaders(AUTH);
-        if (headers == null || !headers.hasMoreElements()) return null;
-        String header = headers.nextElement().trim();
-        if (headers.hasMoreElements()) return "";
-        Matcher bearer = BEARER.matcher(header);
-        if (!bearer.find()) return null;
-        if (bearer.start() != 0 || header.contains(",")) return "";
-        String token = bearer.group(1);
-        int dot = token.indexOf('.');
-        try {
-            String first = dot < 0 ? token : token.substring(0, dot);
-            JsonNode jose = WorkerToken.JSON.readTree(Base64.getUrlDecoder().decode(first));
-            if ("HS512".equals(jose.path("alg").textValue()) && !jose.has("kid") && dot > 0) {
-                int end = token.lastIndexOf('.');
-                if (end > dot) {
-                    JsonNode claims = WorkerToken.JSON.readTree(Base64.getUrlDecoder().decode(token.substring(dot + 1, end)));
-                    if (claims.has("token") && !claims.has("iss") && !claims.has("aud")) return null;
-                }
+        boolean first = true;
+        while (headers != null && headers.hasMoreElements()) {
+            String header = headers.nextElement().trim();
+            Matcher bearer = BEARER.matcher(header);
+            while (bearer.find()) {
+                String token = bearer.group(1).trim();
+                boolean oversized = token.length() > WorkerToken.MAX_LENGTH;
+                if (!workerCandidate(token, oversized)) continue;
+                if (oversized || !first || headers.hasMoreElements() || header.contains(",")) return "";
+                return token;
             }
-            return token;
-        } catch (IOException | RuntimeException ignored) {
-            return dot < 0 ? null : token;
+            first = false;
+        }
+        return null;
+    }
+
+    // For oversized input inspect only the shape and header, never the claims or signature.
+    private static boolean workerCandidate(String token, boolean oversized) {
+        int dot = token.indexOf('.');
+        int end = token.indexOf('.', dot + 1);
+        if (dot < 1 || end <= dot + 1 || end == token.length() - 1 || token.indexOf('.', end + 1) >= 0) {
+            return false;
+        }
+        JsonNode header;
+        try {
+            header = HEADER.readTree(Base64.getUrlDecoder().decode(token.substring(0, dot)));
+        } catch (IOException | IllegalArgumentException ignored) {
+            return false;
+        }
+        if (header == null || !header.isObject()) return false;
+        if (oversized || !"HS512".equals(header.path("alg").textValue()) || header.has("kid")) return true;
+        try {
+            JsonNode claims = WorkerToken.JSON.readTree(Base64.getUrlDecoder().decode(token.substring(dot + 1, end)));
+            return !claims.has("token") || claims.has("iss") || claims.has("aud");
+        } catch (IOException | IllegalArgumentException ignored) {
+            return true;
         }
     }
 
@@ -141,6 +160,10 @@ public final class PushWorkerFilter implements Filter {
 
     private static final class Worker extends User {
         private final WorkerPolicy policy;
+
+        @Override public String toString() {
+            return "Worker";
+        }
 
         Worker(WorkerPolicy policy) {
             this.policy = policy;

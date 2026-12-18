@@ -4,13 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.inject.Binding;
 import com.google.inject.Guice;
+import com.google.inject.Module;
+import com.hmdm.guice.Initializer;
 import com.google.inject.servlet.*;
 import com.google.inject.spi.DefaultBindingTargetVisitor;
 import com.google.inject.spi.Element;
 import com.google.inject.spi.Elements;
-import com.hmdm.guice.module.MainRestModule;
-import com.hmdm.guice.module.PrivateRestModule;
-import com.hmdm.notification.guice.module.NotificationRestModule;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.GroupDAO;
@@ -22,11 +21,9 @@ import com.hmdm.persistence.domain.User;
 import com.hmdm.persistence.mapper.DeviceMapper;
 import com.hmdm.persistence.mapper.PushWorkerAccessMapper;
 import com.hmdm.persistence.mapper.UserMapper;
-import com.hmdm.plugin.guice.module.PluginRestModule;
 import com.hmdm.plugin.persistence.mapper.PluginMapper;
 import com.hmdm.plugin.rest.PluginAccessFilter;
 import com.hmdm.plugin.service.PluginStatusCache;
-import com.hmdm.plugins.audit.guice.module.AuditRestModule;
 import com.hmdm.plugins.audit.rest.filter.AuditFilter;
 import com.hmdm.push.PushWorkerFilter;
 import com.hmdm.push.WorkerPolicy;
@@ -51,6 +48,7 @@ import org.glassfish.jersey.server.ResourceConfig;
 import org.junit.Test;
 
 import javax.servlet.Filter;
+import javax.servlet.ServletContext;
 import javax.servlet.FilterChain;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -59,6 +57,8 @@ import javax.servlet.http.HttpSession;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.StringWriter;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -119,6 +119,9 @@ public class PushWorkerFilterTest extends PushLogCapture {
         String token = sign(claims());
         assertEquals(204, request("POST", PUSH, token, (req, res) -> {
             assertTrue(PushWorkerFilter.isAuthenticatedWorker());
+            User worker = SecurityContext.get().getCurrentUser().get();
+            assertFalse(worker.toString().contains(worker.getLogin()));
+            assertEquals("Worker", worker.toString());
             assertFalse(SecurityContext.get().isSuperAdmin());
             assertTrue(SecurityContext.get().hasPermission("push_api"));
             assertFalse(SecurityContext.get().hasPermission("settings"));
@@ -153,8 +156,26 @@ public class PushWorkerFilterTest extends PushLogCapture {
         public LinkedFilterBinding visit(InstanceServletBinding servlet) { return null; }
     }
 
-    private static final List<Element> MODULES = Elements.getElements(new MainRestModule(), new PrivateRestModule(),
-            new NotificationRestModule(), new PluginRestModule(), new AuditRestModule());
+    private static final List<Element> MODULES = servletBindings();
+
+    // Read the actual startup list, including discovered plugins, without starting the database or background tasks.
+    private static List<Element> servletBindings() {
+        try {
+            Initializer initializer = new Initializer();
+            Field context = Initializer.class.getDeclaredField("context");
+            context.setAccessible(true);
+            context.set(initializer, proxy(ServletContext.class, (self, call, args) -> null));
+            Method modules = Initializer.class.getDeclaredMethod("getModules");
+            modules.setAccessible(true);
+            List<Module> servlets = new ArrayList<>();
+            for (Object module : (List<?>) modules.invoke(initializer)) {
+                if (module instanceof ServletModule) servlets.add((ServletModule) module);
+            }
+            return Elements.getElements(servlets);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+    }
 
     private int request(String method, String path, String token, FilterChain endpoint) throws Exception {
         status = 200;
@@ -194,6 +215,8 @@ public class PushWorkerFilterTest extends PushLogCapture {
         });
         Map<Class<?>, Filter> filters = new HashMap<>();
         filters.put(ApiOriginFilter.class, new ApiOriginFilter());
+        filters.put(HstsFilter.class, new HstsFilter());
+        filters.put(PublicIPFilter.class, new PublicIPFilter());
         filters.put(PushWorkerFilter.class, new PushWorkerFilter(new WorkerPolicy(config::get), verifier, access));
         filters.put(JWTFilter.class, new JWTFilter(nativeTokens, new Devices() {
             @Override public User findByLoginOrEmail(String login) {
@@ -229,8 +252,8 @@ public class PushWorkerFilterTest extends PushLogCapture {
         String altered = sign("{\"alg\":\"HS512\"}", claims().toString(), KEY);
         for (String invalid : Arrays.asList(sign(claims().put("aud", "synthetic-other")),
                 sign(claims().put("sub", "synthetic-other")), sign(claims().put("exp", NOW)),
-                sign(claims().put("iss", "synthetic-other")), valid.substring(0, valid.indexOf('.') + 1),
-                valid.substring(0, valid.indexOf('.')), valid + ".extra", altered, "broken." + valid,
+                sign(claims().put("iss", "synthetic-other")), altered,
+                sign("{\"alg\":\"none\",\"alg\":\"RS256\",\"kid\":\"synthetic-key\"}", claims().toString(), KEY),
                 valid.substring(0, valid.lastIndexOf('.') + 1) + "broken")) {
             assertEquals(401, request("POST", PUSH, invalid, (req, res) -> fail()));
         }
@@ -291,7 +314,6 @@ public class PushWorkerFilterTest extends PushLogCapture {
     private final List<PushMessage> sent = new ArrayList<>();
     private final ObjectMapper json = new ObjectMapper();
     private ApplicationHandler handler;
-    private ApplicationHandler baseHandler;
     private String result;
 
     private ApplicationHandler application() {
@@ -328,14 +350,12 @@ public class PushWorkerFilterTest extends PushLogCapture {
         ResourceConfig resources = new ResourceConfig()
                 .registerInstances(new PushApiResource(service, devices, groups))
                 .register(JacksonFeature.class);
-        if (!baseline) resources.packages("com.hmdm.push").registerInstances(new PushWorkerAccessResource(access));
+        resources.packages("com.hmdm.push").registerInstances(new PushWorkerAccessResource(access));
         return new ApplicationHandler(resources);
     }
 
     private int http(String method, String path, String token, String body) throws Exception {
-        if (baseline && baseHandler == null) baseHandler = application();
-        if (!baseline && handler == null) handler = application();
-        ApplicationHandler application = baseline ? baseHandler : handler;
+        if (handler == null) handler = application();
         result = "";
         return request(method, path, token, (req, res) -> {
             ContainerRequest jersey = new ContainerRequest(URI.create("http://localhost/rest/"),
@@ -344,7 +364,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
             jersey.setEntityStream(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             try {
-                int code = application.apply(jersey, output).get().getStatus();
+                int code = handler.apply(jersey, output).get().getStatus();
                 result = output.toString("UTF-8");
                 ((HttpServletResponse) res).setStatus(code);
             } catch (Exception ignored) {
@@ -376,6 +396,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
         assertEquals(403, http("PUT", control + "deny", null, ""));
         sessionUser = admin;
         assertEquals(204, http("PUT", control + "deny", null, ""));
+        expectWorkerAccessEvents("DENIED");
         assertEquals(403, http("POST", PUSH, token, push));
         assertEquals(403, http("PUT", control + "restore", token, ""));
         admin.getUserRole().setSuperAdmin(false);
@@ -384,6 +405,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
         assertEquals(1, sent.size());
         admin.getUserRole().setSuperAdmin(true);
         assertEquals(204, http("PUT", control + "restore", null, ""));
+        expectWorkerAccessEvents("DENIED", "RESTORED");
         assertEquals(200, http("POST", PUSH, token, push));
         assertEquals(2, sent.size());
     }
@@ -441,36 +463,58 @@ public class PushWorkerFilterTest extends PushLogCapture {
         assertEquals(2, sent.size());
     }
 
+    private static String segment(String value) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
     @Test
     public void administrativeDeliveryAndHttpResponsesMatchTheOriginalChain() throws Exception {
+        // Fixed expectations from the parent resource, independent of the implementation under test.
         String nativeToken = nativeTokens.createToken(admin, false);
-        for (String token : Arrays.asList(null, nativeToken, "synthetic-junk")) {
+        String object = segment("{}");
+        String compact = object + "." + object + ".synthetic";
+        for (String token : Arrays.asList(null, nativeToken, "", "synthetic-junk", segment("123"),
+                segment("\"synthetic\""), object, object + "." + object, segment("123") + ".x.y",
+                segment("{\"alg\":\"RS256\"}") + ".x", "broken!.x.y", object + ".x.y.z", compact)) {
+            boolean restricted = compact.equals(token);
             sessionUser = nativeToken.equals(token) ? null : admin;
             String draft = body("synthetic.unapproved").put("messageType", "synthetic-type")
                     .put("worker", true).toString();
-            String[] bodies = {draft.replace(DEVICE, "synthetic-unknown"), draft.replace(DEVICE, DEVICE + "\",\"" + DEVICE),
+            String[] bodies = {draft, draft.replace(DEVICE, "synthetic-unknown"), draft.replace(DEVICE, DEVICE + "\",\"" + DEVICE),
                     "{\"groups\":[\"synthetic\"]," + draft.substring(1), "{\"broadcast\":true," + draft.substring(1)};
-            int[] counts = {0, 2, 2, 1};
+            int[] counts = {1, 0, 2, 2, 1};
             for (int i = 0; i < bodies.length; i++) {
-                baseline = true;
                 sent.clear();
-                assertEquals(200, http("POST", PUSH, token, bodies[i]));
-                assertEquals(counts[i], sent.size());
-                assertEquals("OK", json.readTree(result).path("status").asText());
-                String expectedResponse = result;
-                List<PushMessage> expected = new ArrayList<>(sent);
-                baseline = false;
-                sent.clear();
-                assertEquals(200, http("POST", PUSH, token, bodies[i]));
-                assertEquals(expectedResponse, result);
-                assertEquals(counts[i], sent.size());
-                for (int index = 0; index < sent.size(); index++) {
-                    assertEquals(expected.get(index).getDeviceId(), sent.get(index).getDeviceId());
-                    assertEquals(expected.get(index).getPayload(), sent.get(index).getPayload());
-                    assertEquals(expected.get(index).getMessageType(), sent.get(index).getMessageType());
+                assertEquals(restricted ? 401 : 200, http("POST", PUSH, token, bodies[i]));
+                assertTrue(cors);
+                assertEquals(restricted ? "" : "{\"status\":\"OK\",\"message\":null,\"data\":null}", result);
+                assertEquals(restricted ? 0 : counts[i], sent.size());
+                for (PushMessage message : sent) {
+                    assertEquals(987654, (int) message.getDeviceId());
+                    assertEquals(body("synthetic.unapproved").path("payload").textValue(), message.getPayload());
+                    assertEquals("synthetic-type", message.getMessageType());
+                    assertEquals(ID, message.getCorrelationId());
                 }
             }
+            for (String path : Arrays.asList(PUSH, "/rest/private/devices", "/rest/private/groups",
+                    "/rest/private/users", "/rest/private/settings")) {
+                assertEquals(restricted ? 403 : 204, request("GET", path, token, (req, res) -> {
+                    assertTrue(SecurityContext.get().isSuperAdmin());
+                    ((HttpServletResponse) res).setStatus(204);
+                }));
+                assertTrue(cors);
+            }
         }
+    }
+
+    @Test
+    public void oversizedWorkerCredentialsDoNotUseTheSession() throws Exception {
+        assertEquals(200, http("POST", PUSH, sizedToken(8191), body(APP).toString()));
+        String oversized = sizedToken(8193);
+        assertEquals(401, http("POST", PUSH, oversized, body(APP).toString()));
+        assertEquals(403, request("GET", "/rest/private/devices", oversized, (req, res) -> fail()));
+        assertEquals(1, sent.size());
+        assertEquals(0, lookups);
     }
 
     @Test
@@ -508,6 +552,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
             missingRow = false;
             unavailable = true;
             assertEquals(503, http("PUT", "/rest/private/push-worker/deny", null, ""));
+            expectWorkerAccessEvents();
             assertEquals(1, sent.size());
             assertTrue(records.toString().isEmpty());
             audit.info("audit-control");

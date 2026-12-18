@@ -57,6 +57,30 @@ public class WorkerTokenTest {
         return sign("{\"alg\":\"RS256\",\"kid\":\"synthetic-key\"}", claims.toString(), KEY);
     }
 
+    public static String sizedToken(int length) throws Exception {
+        String header = "{\"alg\":\"RS256\",\"kid\":\"synthetic-key\"}";
+        String json = claims().put("optional", "").toString();
+        // Adjust by a byte when the unpadded Base64 length skips the requested size.
+        for (int i = 0; i < 3; i++, header += " ") {
+            int missing = length - sign(header, json, KEY).length();
+            for (int size = missing * 3 / 4; size <= missing * 3 / 4 + 1; size++) {
+                String value = new String(new char[size]).replace('\0', 'x');
+                String token = sign(header, claims().put("optional", value).toString(), KEY);
+                if (token.length() == length) return token;
+            }
+        }
+        throw new AssertionError("Cannot construct fixture at requested length");
+    }
+
+    @Test
+    public void rejectsOversizedCredentialsBeforeSelectingAKey() throws Exception {
+        WorkerToken verifier = new WorkerToken(CLOCK, id -> KEY.getPublic());
+        assertTrue(verifier.valid(sizedToken(8191), AUDIENCE, SUBJECT));
+        assertTrue(verifier.valid(sizedToken(8192), AUDIENCE, SUBJECT));
+        WorkerToken noLookup = new WorkerToken(CLOCK, id -> { throw new AssertionError(); });
+        assertFalse(noLookup.valid(sizedToken(8193), AUDIENCE, SUBJECT));
+    }
+
     @Test
     public void requiresGoogleSignatureAndExactEnvironmentIdentity() throws Exception {
         WorkerToken verifier = new WorkerToken(CLOCK, id -> "synthetic-key".equals(id) ? KEY.getPublic() : null);

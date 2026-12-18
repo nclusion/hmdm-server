@@ -1,5 +1,6 @@
 package com.hmdm.rest.resource;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.persistence.mapper.PushWorkerAccessMapper;
 import com.hmdm.security.SecurityContext;
 
@@ -36,10 +37,11 @@ public final class PushWorkerAccessResource {
             return Response.status(403).build();
         }
         try {
-            if (access.setEnabled(enabled) == 1) return Response.noContent().build();
+            if (access.setEnabled(enabled) != 1) return Response.status(503).build();
         } catch (RuntimeException ignored) {
-            // Return the same failure as for a missing access row.
+            return Response.status(503).build();
         }
-        return Response.status(503).build();
+        PushLog.workerAccessChanged(enabled);
+        return Response.noContent().build();
     }
 }

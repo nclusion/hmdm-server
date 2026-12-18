@@ -41,6 +41,10 @@ public final class PushLog {
         LOG.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode={}", code);
     }
 
+    public static void workerAccessChanged(boolean enabled) {
+        LOG.info("stage=WORKER_ACCESS outcome={}", enabled ? "RESTORED" : "DENIED");
+    }
+
     public static void info(String id, Stage stage, Integer targets, Outcome outcome) {
         LOG.info("{} outcome={}", metadata(id, stage, targets), outcome);
     }

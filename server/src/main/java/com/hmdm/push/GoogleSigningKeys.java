@@ -19,12 +19,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class GoogleSigningKeys {
+    private static final int REFRESH_INTERVAL = 60;
     private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|,)\\s*max-age=(\\d+)\\s*(?:,|$)");
     private final Clock clock;
     private final Source source;
     private Keys cached = new Keys(0);
     private long expires;
-    private long nextAttempt;
+    private long nextMissRefresh;
+    private long retryAfterFailure;
 
     interface Source {
         Keys fetch() throws IOException, GeneralSecurityException;
@@ -46,15 +48,17 @@ final class GoogleSigningKeys {
 
     synchronized PublicKey get(String id) {
         long now = clock.instant().getEpochSecond();
-        if (now >= nextAttempt && (now >= expires || !cached.byId.containsKey(id))) {
-            // One refresh per minute per instance, including failed fetches and arbitrary key IDs.
-            nextAttempt = now + 60;
+        boolean unknown = !cached.byId.containsKey(id) && now >= nextMissRefresh;
+        // Normal expiry can precede the miss cooldown. Only a failed fetch delays a retry.
+        if (now >= retryAfterFailure && (now >= expires || unknown)) {
             try {
-                cached = source.fetch();
-                expires = now + cached.lifetime;
+                Keys fresh = source.fetch();
+                if (fresh.lifetime <= 0) throw new IOException();
+                cached = fresh;
+                expires = now + fresh.lifetime;
+                nextMissRefresh = now + REFRESH_INTERVAL;
             } catch (IOException | GeneralSecurityException | RuntimeException ignored) {
-                // A failed refresh never extends the lifetime of an earlier response.
-                return null;
+                retryAfterFailure = now + REFRESH_INTERVAL;
             }
         }
         return clock.instant().getEpochSecond() < expires ? cached.byId.get(id) : null;
