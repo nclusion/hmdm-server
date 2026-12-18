@@ -49,13 +49,20 @@ Headwind MDM control panel is cross-platform (it is written in Java and uses Tom
 Keep the same ID for retries. Never derive it from the message, recipient,
 device or credentials. It has no effect on authorization or deduplication.
 
-The server generates a random ID for missing, non-string or malformed IDs and for
-administrative sends. An API send, plugin message or configuration notification
-shares an ID across its targets. Settings updates that loop over individual
-device or configuration notifications start a new operation for each call.
+Within the JSON parser's limits, the server generates a random ID for missing,
+non-string or malformed IDs. Like other oversized JSON values, a `correlationId`
+that exceeds those limits is rejected before dispatch (HTTP 400). This includes
+strings longer than 20,000,000 characters, even inside a nested value.
+Earlier versions ignored this field and could accept such requests.
+
+Administrative sends get a generated ID. An API send, plugin message or
+configuration notification shares an ID across its targets. Settings updates
+that loop over individual device or configuration notifications start a new
+operation for each call.
 Each ID follows the polling queue, requeues and immediate or delayed MQTT
 publication. Older queued rows without an ID get one when read. Device
-messages and API responses are unchanged. A submission or successful write does not confirm device receipt.
+messages and ordinary API responses are unchanged. A submission or successful
+write does not confirm device receipt.
 
 Use `PushLog` for every message type. The layout supplies the timestamp.
 Events can include only the correlation ID, stage, transport, target count,
@@ -72,6 +79,16 @@ are disabled separately because they bypass the application appenders.
 
 ### Verification boundaries
 
+Tests check the separate audit logger for the three send routes. Ordinary
+administrative updates that trigger notifications still have their own audit
+records, which can contain the operator login and request body. Changing that
+audit policy requires a separate decision. Shared authentication and session
+checks run before dispatch. A failed session lookup can expose the login and
+IDs in an exception. Container rendering of exceptions and external logging
+configurations are outside the application tests.
+
+The dialog tests run in Node, without a live browser. Existing long-poll
+behavior can lose pending messages after an async error or failed requeue.
 The server tests use synthetic data, servlet callbacks, in-memory JDBC rows
 and a fake MQTT client. Before relying on a deployment, apply the notification
 migration to a test database with existing rows. Queue a synthetic message,

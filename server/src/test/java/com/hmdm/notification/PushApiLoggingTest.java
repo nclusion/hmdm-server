@@ -14,8 +14,18 @@ import com.hmdm.rest.json.Response;
 import com.hmdm.rest.resource.PushApiResource;
 import com.hmdm.security.SecurityContext;
 import org.apache.log4j.Level;
+import org.glassfish.jersey.internal.MapPropertiesDelegate;
+import org.glassfish.jersey.jackson.JacksonFeature;
+import org.glassfish.jersey.server.ApplicationHandler;
+import org.glassfish.jersey.server.ContainerRequest;
+import org.glassfish.jersey.server.ResourceConfig;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.SequenceInputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -100,5 +110,38 @@ public class PushApiLoggingTest extends PushLogCapture {
         assertFalse(failure.toString().contains("synthetic"));
         assertNull(failure.getCause());
         expect(Level.ERROR, ID + " stage=API transport=HTTP outcome=FAILED errorCode=SEND_FAILED");
+    }
+
+    @Test
+    public void oversizedCorrelationValuesFailHttpBindingBeforeDispatch() throws Exception {
+        asAdmin();
+        List<PushMessage> sent = new ArrayList<>();
+        PushService service = new PushService(null, null, null, null) {
+            @Override public int send(PushMessage message) {
+                sent.add(message);
+                return 1;
+            }
+        };
+        DeviceDAO devices = new DeviceDAO(null, null, Guice.createInjector(), null, 0) {
+            @Override public Device getDeviceByNumber(String number) { return device(); }
+        };
+        ApplicationHandler handler = new ApplicationHandler(new ResourceConfig()
+                .registerInstances(new PushApiResource(service, devices, null)).register(JacksonFeature.class));
+        byte[] padding = new byte[20_000_001];
+        Arrays.fill(padding, (byte) 'x');
+        for (boolean nested : new boolean[]{false, true}) {
+            String prefix = "{\"deviceNumbers\":[\"" + DEVICE + "\"],\"payload\":\"synthetic-body\","
+                    + "\"correlationId\":" + (nested ? "{\"value\":" : "") + "\"synthetic-token";
+            String suffix = nested ? "\"}}" : "\"}";
+            ContainerRequest request = new ContainerRequest(URI.create("http://localhost/"),
+                    URI.create("http://localhost/private/push"), "POST", null, new MapPropertiesDelegate());
+            request.header("Content-Type", "application/json");
+            request.setEntityStream(new SequenceInputStream(Collections.enumeration(Arrays.asList(
+                    new ByteArrayInputStream(prefix.getBytes(StandardCharsets.UTF_8)),
+                    new ByteArrayInputStream(padding),
+                    new ByteArrayInputStream(suffix.getBytes(StandardCharsets.UTF_8))))));
+            assertEquals(400, handler.apply(request, new ByteArrayOutputStream()).get().getStatus());
+            assertTrue(sent.isEmpty());
+        }
     }
 }
