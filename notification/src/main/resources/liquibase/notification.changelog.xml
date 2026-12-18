@@ -59,7 +59,7 @@
         </rollback>
     </changeSet>
 
-    <changeSet id="notification-push-correlation-id" author="nclusion" context="common">
+    <changeSet id="notification-18.12.2026-01:00" author="nclusion" context="common">
         <sql>
             ALTER TABLE pushMessages ADD COLUMN correlationId VARCHAR(36);
         </sql>

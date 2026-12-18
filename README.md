@@ -49,7 +49,7 @@ Headwind MDM control panel is cross-platform (it is written in Java and uses Tom
 Keep the same ID for retries. Never derive it from the message, recipient,
 device or credentials. It has no effect on authorization or deduplication.
 
-The server generates a random ID for absent or malformed strings and for
+The server generates a random ID for missing, non-string or malformed IDs and for
 administrative sends. One operation shares an ID across targets, the polling
 queue, requeues and immediate or delayed MQTT publication. Older queued rows
 without an ID get one when read. Device messages and API responses are

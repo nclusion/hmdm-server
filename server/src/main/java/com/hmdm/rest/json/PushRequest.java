@@ -43,8 +43,9 @@ public class PushRequest {
         return correlationId;
     }
 
-    public void setCorrelationId(String correlationId) {
-        this.correlationId = correlationId;
+    // This optional field used to be ignored. Non-string values must still allow delivery.
+    public void setCorrelationId(Object correlationId) {
+        this.correlationId = correlationId instanceof String ? (String) correlationId : null;
     }
 
     public String getMessageType() {

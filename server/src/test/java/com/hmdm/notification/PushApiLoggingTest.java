@@ -71,23 +71,29 @@ public class PushApiLoggingTest extends PushLogCapture {
         expect(Level.INFO, ID + " stage=API transport=HTTP targetCount=2 outcome=SUBMITTED");
         expect(Level.WARN, "errorCode=GROUP_NOT_FOUND");
         expect(Level.WARN, "errorCode=DEVICE_NOT_FOUND");
-        request.setCorrelationId("synthetic-token\n" + ID);
-        api.sendPush(request);
-        String fallback = sent.get(2).getCorrelationId();
-        assertEquals(4, java.util.UUID.fromString(fallback).version());
-        assertNotEquals(ID, fallback);
-        assertEquals(fallback, sent.get(3).getCorrelationId());
-        expect(Level.INFO, fallback + " stage=API");
-        request.setCorrelationId(ID);
+        ObjectMapper mapper = new ObjectMapper();
+        for (String value : Arrays.asList("{}", "[1]", "123", "true", "null", "\"synthetic-token\\n" + ID + "\"")) {
+            PushRequest invalid = mapper.readValue("{\"correlationId\":" + value
+                    + ",\"deviceNumbers\":[\"" + DEVICE + "\",\"" + DEVICE + "\"]}", PushRequest.class);
+            sent.clear();
+            assertEquals(Response.ResponseStatus.OK, api.sendPush(invalid).getStatus());
+            assertEquals(2, sent.size());
+            String fallback = sent.get(0).getCorrelationId();
+            assertEquals(4, java.util.UUID.fromString(fallback).version());
+            assertNotEquals(ID, fallback);
+            assertEquals(fallback, sent.get(1).getCorrelationId());
+            expect(Level.INFO, fallback + " stage=API");
+        }
+        sent.clear();
         request.setDeviceNumbers(null);
         api.sendPush(request);
         expect(Level.WARN, "targetCount=0 outcome=SKIPPED errorCode=NO_TARGETS");
         request.setGroups(Collections.singletonList("synthetic-known"));
         api.sendPush(request);
-        assertEquals(ID, sent.get(4).getCorrelationId());
+        assertEquals(ID, sent.get(0).getCorrelationId());
         request.setBroadcast(true);
         api.sendPush(request);
-        assertEquals(ID, sent.get(5).getCorrelationId());
+        assertEquals(ID, sent.get(1).getCorrelationId());
         request.setBroadcast(false);
         request.setDeviceNumbers(Collections.singletonList("synthetic-failure"));
         assertNotEquals(Response.ResponseStatus.OK, api.sendPush(request).getStatus());
