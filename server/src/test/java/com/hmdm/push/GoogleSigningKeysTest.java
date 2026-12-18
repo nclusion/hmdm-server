@@ -215,6 +215,7 @@ public class GoogleSigningKeysTest {
                 } catch (InterruptedException e) {
                     throw new AssertionError(e);
                 }
+                now++; // Backoff starts at refusal, one second after the start attempt.
                 if (attempt == 1) throw refused;
                 throw exhausted;
             }
