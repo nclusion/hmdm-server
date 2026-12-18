@@ -1,25 +1,52 @@
 package com.hmdm.notification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.hmdm.notification.persistence.domain.PendingPush;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.notification.rest.json.PlainPushMessage;
+import com.hmdm.plugins.messaging.rest.json.MessageFilter;
+import com.hmdm.plugins.push.rest.json.PushMessageFilter;
+import com.hmdm.plugins.push.rest.json.PushScheduleFilter;
+import org.apache.log4j.Logger;
 import org.junit.Test;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
 
-public class PushFormattingTest {
+public class PushFormattingTest extends PushLogCapture {
     @Test
     public void formattingHidesContentWithoutChangingEitherDeliveryFormat() throws Exception {
-        PushMessage message = new PushMessage("synthetic-type", "synthetic-body", 987654);
+        PushMessage message = new PushMessage("synthetic-type", CONTENT, 987654);
+        message.setCorrelationId(ID);
         PlainPushMessage plain = new PlainPushMessage(message);
-        String json = "{\"messageType\":\"synthetic-type\",\"payload\":\"synthetic-body\"}";
-        assertEquals(json, message.toJsonString());
         ObjectMapper mapper = new ObjectMapper();
-        assertEquals(mapper.readTree(json), mapper.valueToTree(plain));
-        assertFalse(message.toString().contains("synthetic"));
-        assertFalse(plain.toString().contains("synthetic"));
-        assertFalse(message.toString().contains("987654"));
-        assertTrue(message.toString().matches("correlationId=[a-f0-9-]{36}"));
-        assertEquals(message.toString(), plain.toString());
+        ObjectNode json = mapper.createObjectNode().put("messageType", "synthetic-type").put("payload", CONTENT);
+        assertEquals(json, mapper.readTree(message.toJsonString()));
+        assertEquals(json, mapper.valueToTree(plain));
+
+        Logger logger = Logger.getLogger(PushFormattingTest.class);
+        logger.log(level, message + " stage=FORMAT transport=LONG_POLLING outcome=RETURNED");
+        logger.log(level, plain + " stage=FORMAT transport=POLLING outcome=RETURNED");
+        expect(level, "correlationId=" + ID + " stage=FORMAT transport=LONG_POLLING");
+        expect(level, "correlationId=" + ID + " stage=FORMAT transport=POLLING");
+    }
+
+    @Test
+    public void filtersAndPendingRecordsOmitIdentifiersAndSearchTerms() {
+        MessageFilter text = new MessageFilter();
+        text.setDeviceFilter(DEVICE);
+        text.setMessageFilter(CONTENT);
+        PushMessageFilter push = new PushMessageFilter();
+        push.setDeviceFilter(DEVICE);
+        push.setMessageFilter(CONTENT);
+        PushScheduleFilter schedule = new PushScheduleFilter();
+        schedule.setMessageFilter("synthetic-type");
+        schedule.setPayloadFilter(CONTENT);
+        PendingPush pending = new PendingPush();
+        pending.setId(987654);
+        pending.setMessageId(123456);
+        for (Object record : new Object[]{text, push, schedule, pending}) {
+            assertEquals(record.getClass().getSimpleName(), record.toString());
+        }
     }
 }
