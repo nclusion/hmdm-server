@@ -113,8 +113,12 @@ public class PushScheduleTaskModule implements PluginTaskModule {
         }
     }
 
+    protected String newCorrelationId() {
+        return PushLog.correlationId(null);
+    }
+
     public void sendScheduledMessage(PluginPushSchedule task) {
-        String id = PushLog.correlationId(null);
+        String id = newCorrelationId();
         try {
             sendScheduledMessage(task, id);
         } catch (Exception e) {

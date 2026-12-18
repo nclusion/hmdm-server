@@ -165,13 +165,15 @@ public class AdminPushLoggingTest extends PushLogCapture {
                 throw new IllegalStateException(CONTENT);
             }
         };
-        PushScheduleTaskModule scheduler = new PushScheduleTaskModule(history, lookup, schedules, service, null);
+        PushScheduleTaskModule scheduler = new PushScheduleTaskModule(history, lookup, schedules, service, null) {
+            @Override protected String newCorrelationId() { return ID; }
+        };
         scheduler.sendScheduledMessages();
         assertTrue(sent.isEmpty());
-        expect(Level.ERROR, "stage=SCHEDULE transport=INTERNAL outcome=FAILED errorCode=SCHEDULE_FAILED");
+        String event = "correlationId=" + ID + " stage=SCHEDULE transport=INTERNAL outcome=FAILED errorCode=SCHEDULE_FAILED";
+        expect(Level.ERROR, event);
         PushLog.Failure failure = assertThrows(PushLog.Failure.class, () -> scheduler.sendScheduledMessage(group));
         assertNull(failure.getCause());
-        assertTrue(failure.getMessage().startsWith("correlationId="));
-        expect(Level.ERROR, failure.getMessage());
+        assertEquals(event, failure.getMessage());
     }
 }
