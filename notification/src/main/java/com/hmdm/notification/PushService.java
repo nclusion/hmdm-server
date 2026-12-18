@@ -11,6 +11,7 @@ import com.hmdm.persistence.domain.Device;
 import org.mybatis.guice.transactional.Transactional;
 
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 @Singleton
@@ -46,9 +47,11 @@ public class PushService {
      *
      * @param configurationId an ID of updated configuration.
      */
-    @Transactional
     public void notifyDevicesOnUpdate(Integer configurationId) {
-        String id = PushLog.correlationId(null);
+        notifySettings(id -> notifyDevicesOnUpdate(configurationId, id));
+    }
+
+    private void notifyDevicesOnUpdate(Integer configurationId, String id) {
         final Configuration configuration = lookupSettingsTargets(id, null,
                 () -> this.configurationDAO.getConfigurationById(configurationId));
         if (configuration != null) {
@@ -70,9 +73,8 @@ public class PushService {
      *
      * @param deviceId an ID of device to be notified.
      */
-    @Transactional
     public void notifyDeviceOnSettingUpdate(Integer deviceId) {
-        sendSimpleMessage(deviceId, PushMessage.TYPE_CONFIG_UPDATED);
+        notifySettings(id -> sendSimpleMessage(deviceId, PushMessage.TYPE_CONFIG_UPDATED, id));
     }
 
     /**
@@ -80,9 +82,26 @@ public class PushService {
      *
      * @param deviceId an ID of device to be notified.
      */
-    @Transactional
     public void notifyDeviceOnApplicationSettingUpdate(Integer deviceId) {
-        sendSimpleMessage(deviceId, PushMessage.TYPE_APP_CONFIG_UPDATED);
+        notifySettings(id -> sendSimpleMessage(deviceId, PushMessage.TYPE_APP_CONFIG_UPDATED, id));
+    }
+
+    private void notifySettings(Consumer<String> notification) {
+        String id = PushLog.correlationId(null);
+        try {
+            runInTransaction(() -> notification.accept(id));
+        } catch (PushLog.Failure e) {
+            throw e;
+        } catch (Exception e) {
+            throw PushLog.failure(id, PushLog.Stage.SETTINGS, null,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.TRANSACTION_FAILED);
+        }
+    }
+
+    // Keep the caller outside the interceptor so session setup and cleanup failures are sanitized too.
+    @Transactional
+    void runInTransaction(Runnable notification) {
+        notification.run();
     }
 
     /**
@@ -92,7 +111,10 @@ public class PushService {
      * @param messageType Message type
      */
     public void sendSimpleMessage(Integer deviceId, String messageType) {
-        String id = PushLog.correlationId(null);
+        sendSimpleMessage(deviceId, messageType, PushLog.correlationId(null));
+    }
+
+    private void sendSimpleMessage(Integer deviceId, String messageType, String id) {
         final Device dbDevice = lookupSettingsTargets(id, 1, () -> this.deviceDAO.getDeviceById(deviceId));
         if (dbDevice != null) {
             PushMessage message = new PushMessage();
