@@ -24,6 +24,7 @@ package com.hmdm.plugins.devicelog.rest.resource;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushService;
 import com.hmdm.persistence.ConfigurationDAO;
 import com.hmdm.persistence.DeviceDAO;
@@ -198,6 +199,8 @@ public class DeviceLogPluginSettingsResource {
             notifyRuleDevices(rule);
 
             return Response.OK();
+        } catch (PushLog.Failure e) {
+            return Response.INTERNAL_ERROR();
         } catch (Exception e) {
             log.error("Failed to create or update device log plugin settings rule", e);
             return Response.INTERNAL_ERROR();
@@ -224,6 +227,8 @@ public class DeviceLogPluginSettingsResource {
                 notifyRuleDevices(rule);
             }
             return Response.OK();
+        } catch (PushLog.Failure e) {
+            return e.code == PushLog.Code.FORBIDDEN ? Response.PERMISSION_DENIED() : Response.INTERNAL_ERROR();
         } catch (SecurityException e) {
             log.error("Prohibited to delete device log plugin settings rule #{} by current user", id, e);
             return Response.PERMISSION_DENIED();
@@ -239,7 +244,7 @@ public class DeviceLogPluginSettingsResource {
                 pushService.notifyDeviceOnSettingUpdate(item.getId());
             }
         } else {
-            List<Device> devices = getDevicesByRule(rule);
+            List<Device> devices = PushService.lookupSettingsTargets(null, null, () -> getDevicesByRule(rule));
             for (Device device : devices) {
                 pushService.notifyDeviceOnSettingUpdate(device.getId());
             }

@@ -41,6 +41,64 @@ Headwind MDM control panel is cross-platform (it is written in Java and uses Tom
  - Perform the factory reset on your Android device, tap 7 times on the welcome screen
  - Follow the instructions to scan a QR code and enroll the mobile agent
  
+## Push API logging
+
+`POST /rest/private/push` accepts an optional top-level JSON string named
+`correlationId`. Generate a fresh random UUIDv4 for each operation, for example
+`6be12f84-bcd1-4280-a73d-a56ebdf81dee`. Use the canonical hyphenated form.
+Keep the same ID for retries. Never derive it from the message, recipient,
+device or credentials. It has no effect on authorization or deduplication.
+
+Within the JSON parser's limits, the server generates a random ID for missing,
+non-string or malformed IDs. Like other oversized JSON values, a `correlationId`
+that exceeds those limits is rejected before dispatch (HTTP 400). This includes
+strings longer than 20,000,000 characters, even inside a nested value.
+Earlier versions ignored this field and could accept such requests.
+
+Administrative sends get a generated ID. An API send, plugin message or
+configuration notification shares an ID across its targets. Settings updates
+that loop over individual device or configuration notifications start a new
+operation for each call.
+Each ID follows the polling queue, requeues and immediate or delayed MQTT
+publication. Older queued rows without an ID get one when read. Device
+messages and ordinary API responses are unchanged. A submission or successful
+write does not confirm device receipt.
+
+Use `PushLog` for every message type. The layout supplies the timestamp.
+Events can include only the correlation ID, stage, transport, target count,
+outcome and error code. Before a request is parsed, filters can record fixed
+failure codes without an ID. Keep exception details, addresses, message types
+and contents out of logs, including DEBUG and TRACE. Review any proposed
+message-specific exception before extending the shared policy.
+
+When upgrading with an external `log4j.config`, copy the mapper, framework
+and broker logger restrictions from `install/log4j_template.xml`. MyBatis
+can log bound values at DEBUG and result rows at TRACE. These restrictions
+also apply to non-push queries using the same mappers. Paho client diagnostics
+are disabled separately because they bypass the application appenders.
+
+### Verification boundaries
+
+Tests check the separate audit logger for the three send routes. Ordinary
+administrative updates that trigger notifications still have their own audit
+records, which can contain the operator login and request body. Changing that
+audit policy requires a separate decision. Shared authentication and session
+checks run before dispatch. A failed session lookup can expose the login and
+IDs in an exception. Container rendering of exceptions and external logging
+configurations are outside the application tests.
+
+The dialog tests run in Node, without a live browser. Existing long-poll
+behavior can lose pending messages after an async error or failed requeue.
+The server tests use synthetic data, servlet callbacks, in-memory JDBC rows
+and a fake MQTT client. Before relying on a deployment, apply the notification
+migration to a test database with existing rows. Queue a synthetic message,
+restart the server and check both polling paths, including a disconnected
+client and requeue. Check direct and delayed publication with the configured
+broker and a test device. Verify the effective logging levels and search
+application, container, access proxy, JDBC/database and broker logs for the
+expected IDs and zero synthetic content markers. Those live systems, real
+network failures and device receipt are outside the local tests.
+
 ## Contributing
 
 Headwind MDM is a platform making corporate app development easier. We are happy to get more powerful plugins related to mobile device management. 

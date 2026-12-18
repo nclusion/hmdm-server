@@ -44,6 +44,22 @@
     </appender>
 
 
+    <!-- MyBatis logs bound values at DEBUG and complete rows at TRACE. These
+         namespaces include push content, targeting and authentication lookups. -->
+    <logger name="com.hmdm.notification.persistence.mapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.plugins.push.persistence.mapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.plugins.messaging.persistence.mapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.plugin.persistence.mapper.PluginMapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.persistence.mapper.DeviceMapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.persistence.mapper.UserMapper"><level value="OFF"/></logger>
+    <logger name="com.hmdm.persistence.mapper.ConfigurationMapper"><level value="OFF"/></logger>
+    <logger name="org.apache.ibatis"><level value="WARN"/></logger>
+    <logger name="org.mybatis.guice"><level value="WARN"/></logger>
+
+    <!-- Embedded broker diagnostics can include MQTT topics and message bodies. -->
+    <logger name="org.apache.activemq"><level value="OFF"/></logger>
+    <logger name="org.fusesource.mqtt"><level value="OFF"/></logger>
+
     <logger name="AuditLogger" additivity="false">
         <level value="DEBUG"/>
         <appender-ref ref="audit-file"/>

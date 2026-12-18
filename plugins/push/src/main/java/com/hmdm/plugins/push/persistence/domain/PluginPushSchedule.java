@@ -302,24 +302,6 @@ public class PluginPushSchedule implements CustomerData, Serializable {
 
     @Override
     public String toString() {
-        return "PluginPushMessage{" +
-                "id=" + id +
-                ", deviceId=" + deviceId +
-                ", groupId=" + groupId +
-                ", configurationId=" + configurationId +
-                ", deviceNumber=" + deviceNumber +
-                ", groupName=" + groupName +
-                ", configurationName=" + configurationName +
-                ", target=" + target +
-                ", scope=" + scope +
-                ", messageType=" + messageType +
-                ", payload=" + payload +
-                ", comment=" + comment +
-                ", min=" + min +
-                ", hour=" + hour +
-                ", day=" + day +
-                ", weekday=" + weekday +
-                ", month=" + month +
-                '}';
+        return "PluginPushSchedule";
     }
 }

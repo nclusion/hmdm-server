@@ -4,7 +4,6 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.hmdm.notification.persistence.domain.PushMessage;
-import com.hmdm.notification.persistence.mapper.NotificationMapper;
 import com.hmdm.persistence.ConfigurationDAO;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.Configuration;
@@ -12,6 +11,8 @@ import com.hmdm.persistence.domain.Device;
 import org.mybatis.guice.transactional.Transactional;
 
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 @Singleton
 public class PushService {
@@ -33,7 +34,12 @@ public class PushService {
     // Use both ways to send a message, because the decision how to receive messages is done on the device (configuration)
     public int send(PushMessage message) {
         pushSenderMqtt.send(message);
-        return pushSenderPolling.send(message);
+        try {
+            return pushSenderPolling.send(message);
+        } catch (RuntimeException e) {
+            throw PushLog.failure(message.getCorrelationId(), PushLog.Stage.QUEUE, 1,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.SEND_FAILED);
+        }
     }
 
     /**
@@ -41,14 +47,19 @@ public class PushService {
      *
      * @param configurationId an ID of updated configuration.
      */
-    @Transactional
     public void notifyDevicesOnUpdate(Integer configurationId) {
-        final Configuration configuration = this.configurationDAO.getConfigurationById(configurationId);
+        notifySettings(id -> notifyDevicesOnUpdate(configurationId, id));
+    }
+
+    private void notifyDevicesOnUpdate(Integer configurationId, String id) {
+        final Configuration configuration = lookupSettingsTargets(id, null,
+                () -> this.configurationDAO.getConfigurationById(configurationId));
         if (configuration != null) {
-            final List<Device> devices
-                    = this.deviceDAO.getDeviceIdsByConfigurationId(configurationId);
+            final List<Device> devices = lookupSettingsTargets(id, null,
+                    () -> this.deviceDAO.getDeviceIdsByConfigurationId(configurationId));
             devices.forEach(device -> {
                 PushMessage message = new PushMessage();
+                message.setCorrelationId(id);
                 message.setDeviceId(device.getId());
                 message.setMessageType(PushMessage.TYPE_CONFIG_UPDATED);
 
@@ -62,9 +73,8 @@ public class PushService {
      *
      * @param deviceId an ID of device to be notified.
      */
-    @Transactional
     public void notifyDeviceOnSettingUpdate(Integer deviceId) {
-        sendSimpleMessage(deviceId, PushMessage.TYPE_CONFIG_UPDATED);
+        notifySettings(id -> sendSimpleMessage(deviceId, PushMessage.TYPE_CONFIG_UPDATED, id));
     }
 
     /**
@@ -72,9 +82,26 @@ public class PushService {
      *
      * @param deviceId an ID of device to be notified.
      */
-    @Transactional
     public void notifyDeviceOnApplicationSettingUpdate(Integer deviceId) {
-        sendSimpleMessage(deviceId, PushMessage.TYPE_APP_CONFIG_UPDATED);
+        notifySettings(id -> sendSimpleMessage(deviceId, PushMessage.TYPE_APP_CONFIG_UPDATED, id));
+    }
+
+    private void notifySettings(Consumer<String> notification) {
+        String id = PushLog.correlationId(null);
+        try {
+            runInTransaction(() -> notification.accept(id));
+        } catch (PushLog.Failure e) {
+            throw e;
+        } catch (Exception e) {
+            throw PushLog.failure(id, PushLog.Stage.SETTINGS, null,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.TRANSACTION_FAILED);
+        }
+    }
+
+    // Keep the caller outside the interceptor so session setup and cleanup failures are sanitized too.
+    @Transactional
+    void runInTransaction(Runnable notification) {
+        notification.run();
     }
 
     /**
@@ -84,13 +111,27 @@ public class PushService {
      * @param messageType Message type
      */
     public void sendSimpleMessage(Integer deviceId, String messageType) {
-        final Device dbDevice = this.deviceDAO.getDeviceById(deviceId);
+        sendSimpleMessage(deviceId, messageType, PushLog.correlationId(null));
+    }
+
+    private void sendSimpleMessage(Integer deviceId, String messageType, String id) {
+        final Device dbDevice = lookupSettingsTargets(id, 1, () -> this.deviceDAO.getDeviceById(deviceId));
         if (dbDevice != null) {
             PushMessage message = new PushMessage();
+            message.setCorrelationId(id);
             message.setDeviceId(dbDevice.getId());
             message.setMessageType(messageType);
 
             this.send(message);
+        }
+    }
+
+    public static <T> T lookupSettingsTargets(String id, Integer count, Supplier<T> lookup) {
+        try {
+            return lookup.get();
+        } catch (RuntimeException e) {
+            throw PushLog.failure(id, PushLog.Stage.SETTINGS, count,
+                    e instanceof com.hmdm.security.SecurityException ? PushLog.Code.FORBIDDEN : PushLog.Code.LOOKUP_FAILED);
         }
     }
 }

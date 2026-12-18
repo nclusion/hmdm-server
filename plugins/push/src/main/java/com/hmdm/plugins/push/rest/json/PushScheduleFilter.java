@@ -131,13 +131,6 @@ public class PushScheduleFilter implements Serializable {
 
     @Override
     public String toString() {
-        return "PushScheduleFilter{" +
-                "pageSize=" + pageSize +
-                ", pageNum=" + pageNum +
-                ", messageFilter='" + messageFilter + '\'' +
-                ", payloadFilter='" + payloadFilter + '\'' +
-                ", sortValue='" + sortValue + '\'' +
-                ", customerId=" + customerId +
-                '}';
+        return "PushScheduleFilter";
     }
 }

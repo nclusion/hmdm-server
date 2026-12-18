@@ -96,7 +96,7 @@ public class PluginAccessFilter implements Filter {
                 if (parts.length > 3) {
                     final String pluginId = parts[3];
                     if (this.pluginStatusCache.isPluginDisabled(pluginId)) {
-                        logger.info("Prohibiting access to disabled plugin '{}': {}", pluginId, pathInfo);
+                        logger.info("stage=PLUGIN_ACCESS transport=HTTP outcome=REJECTED errorCode=PLUGIN_DISABLED");
                         HttpServletResponse httpResponse = (HttpServletResponse) response;
                         httpResponse.sendError(404, "Plugin unavailable");
                         return;
@@ -104,7 +104,7 @@ public class PluginAccessFilter implements Filter {
                 }
             }
         } catch (Exception e) {
-            logger.error("Unexpected error when checking plugin for availability. The request goes on further down the chain.", e);
+            logger.error("stage=PLUGIN_ACCESS transport=HTTP outcome=FAILED errorCode=PLUGIN_CHECK_FAILED");
         }
 
         chain.doFilter(request, response);

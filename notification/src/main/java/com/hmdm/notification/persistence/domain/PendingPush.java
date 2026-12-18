@@ -105,12 +105,6 @@ public class PendingPush implements Serializable {
 
     @Override
     public String toString() {
-        return "PendingPush{" +
-                "id=" + id +
-                ", messageId=" + messageId +
-                ", status=" + status +
-                ", createTime=" + createTime +
-                ", sendTime=" + sendTime +
-                '}';
+        return "PendingPush";
     }
 }

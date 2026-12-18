@@ -21,24 +21,23 @@
 
 package com.hmdm.rest.resource;
 
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushService;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.GroupDAO;
-import com.hmdm.persistence.IconDAO;
 import com.hmdm.persistence.domain.Device;
 import com.hmdm.persistence.domain.DeviceSearchRequest;
 import com.hmdm.persistence.domain.Group;
-import com.hmdm.persistence.domain.Icon;
 import com.hmdm.rest.json.PushRequest;
 import com.hmdm.rest.json.Response;
 import com.hmdm.security.SecurityContext;
-import com.hmdm.security.SecurityException;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.Authorization;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -56,8 +55,6 @@ import java.util.List;
 @Path("/private/push")
 @Singleton
 public class PushApiResource {
-
-    private static final Logger logger = LoggerFactory.getLogger(PushApiResource.class);
 
     /**
      * <p>An interface to notification services.</p>
@@ -113,14 +110,29 @@ public class PushApiResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response sendPush(PushRequest pushRequest) {
-        final boolean canSendMessages = SecurityContext.get().hasPermission("push_api");
-
-        if (!canSendMessages) {
-            logger.error("Unauthorized attempt to send a message",
-                    SecurityException.onCustomerDataAccessViolation(0, "message"));
-            return Response.PERMISSION_DENIED();
+        String id = PushLog.correlationId(pushRequest == null ? null : pushRequest.getCorrelationId());
+        try {
+            if (!SecurityContext.get().hasPermission("push_api")) {
+                PushLog.failed(id, Stage.API, null, Code.FORBIDDEN);
+                return Response.PERMISSION_DENIED();
+            }
+            List<PushMessage> messages = resolveTargets(pushRequest, id);
+            if (messages.isEmpty()) {
+                PushLog.skipped(id, Stage.API, 0, Code.NO_TARGETS);
+            } else {
+                for (PushMessage message : messages) {
+                    message.setCorrelationId(id);
+                    pushService.send(message);
+                }
+                PushLog.info(id, Stage.API, messages.size(), Outcome.SUBMITTED);
+            }
+            return Response.OK();
+        } catch (Exception e) {
+            throw PushLog.failure(id, Stage.API, null, Code.SEND_FAILED);
         }
+    }
 
+    private List<PushMessage> resolveTargets(PushRequest pushRequest, String id) {
         List<PushMessage> messages = new LinkedList<>();
         if (pushRequest.getBroadcast() != null && pushRequest.getBroadcast()) {
             // send to all devices, ignoring groups and devices
@@ -135,7 +147,7 @@ public class PushApiResource {
                         dsr.setGroupId(group.getId());
                         createPushMessages(dsr, pushRequest.getMessageType(), pushRequest.getPayload(), messages);
                     } else {
-                        logger.warn("Failed to send Push message to group '" + groupName + "': group not found");
+                        PushLog.skipped(id, Stage.API, null, Code.GROUP_NOT_FOUND);
                     }
                 }
             }
@@ -147,29 +159,11 @@ public class PushApiResource {
                                 pushRequest.getPayload(), device.getId());
                         messages.add(pushMessage);
                     } else {
-                        logger.warn("Failed to send Push message to device '" + deviceNumber + "': device not found");
+                        PushLog.skipped(id, Stage.API, null, Code.DEVICE_NOT_FOUND);
                     }
                 }
             }
         }
-        String logString = "Push message type '" + pushRequest.getMessageType() + "', payload '" + pushRequest.getPayload() +
-                "' is sent to device ids: ";
-        String logDevices = "";
-        if (messages.size() > 0) {
-            for (PushMessage pushMessage : messages) {
-                if (logDevices.length() > 0) {
-                    logDevices += ",";
-                }
-                logDevices += pushMessage.getDeviceId();
-                pushService.send(pushMessage);
-            }
-            logger.debug(logString + logDevices);
-        } else {
-            logger.warn("Empty set of target devices, Push message is not sent");
-        }
-
-        return Response.OK();
-
+        return messages;
     }
-
 }

@@ -21,6 +21,10 @@
 
 package com.hmdm.notification.rest;
 
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushSenderPolling;
 import com.hmdm.notification.persistence.NotificationDAO;
 import com.hmdm.notification.persistence.domain.PushMessage;
@@ -31,8 +35,6 @@ import com.hmdm.rest.filter.PublicIPFilter;
 import com.hmdm.rest.json.Response;
 import com.hmdm.util.CryptoUtil;
 import com.hmdm.util.StringUtil;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -66,7 +68,6 @@ import java.util.stream.Collectors;
 @WebServlet(urlPatterns = "/rest/notification/polling/*", asyncSupported = true)
 public class LongPollingServlet extends HttpServlet {
 
-    private static final Logger log = LoggerFactory.getLogger(LongPollingServlet.class);
     private UnsecureDAO unsecureDAO;
     private NotificationDAO notificationDAO;
     private PushSenderPolling pushSenderPolling;
@@ -83,7 +84,6 @@ public class LongPollingServlet extends HttpServlet {
      * <p>A constructor required by Swagger.</p>
      */
     public LongPollingServlet() {
-        log.error("Empty constructor called!");
     }
 
     /**
@@ -108,36 +108,48 @@ public class LongPollingServlet extends HttpServlet {
 
     @Override
     protected void doGet(final HttpServletRequest req, final HttpServletResponse resp) throws ServletException, IOException {
-        String path = URLDecoder.decode(req.getRequestURI(), "UTF8");
-        int index = path.indexOf(BASE_PATH, 0) + BASE_PATH.length();
-        String deviceNumber = path.substring(index);
+        String path;
+        String deviceNumber;
+        try {
+            path = URLDecoder.decode(req.getRequestURI(), "UTF8");
+            int index = path.indexOf(BASE_PATH, 0) + BASE_PATH.length();
+            deviceNumber = path.substring(index);
+        } catch (RuntimeException e) {
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.INVALID_PATH);
+        }
 
         if (!publicIPFilter.match(req)) {
-            log.warn("Request blocked by IP: " + req.getRemoteAddr());
+            PushLog.skipped(null, Stage.LONG_POLL, null, Code.FORBIDDEN);
             resp.sendError(403);
             return;
         }
         if (secureEnrollment) {
             String signature = req.getHeader(HEADER_SIGNATURE);
             if (signature == null) {
-                log.warn("No signature for file request " + path);
+                PushLog.skipped(null, Stage.LONG_POLL, null, Code.MISSING_SIGNATURE);
                 resp.sendError(403);
                 return;
             }
             try {
                 String goodSignature = CryptoUtil.getSHA1String(hashSecret + path);
                 if (!signature.equalsIgnoreCase(goodSignature)) {
-                    log.warn("Wrong signature for push request from " + path + ": " + signature + " Should be: " + goodSignature);
+                    PushLog.skipped(null, Stage.LONG_POLL, null, Code.INVALID_SIGNATURE);
                     resp.sendError(403);
                     return;
                 }
             } catch (Exception e) {
+                PushLog.failed(null, Stage.LONG_POLL, null, Code.INVALID_SIGNATURE);
             }
         }
 
-        Device device = unsecureDAO.getDeviceByNumber(deviceNumber);
+        Device device;
+        try {
+            device = unsecureDAO.getDeviceByNumber(deviceNumber);
+        } catch (Exception e) {
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
+        }
         if (device == null) {
-            log.warn("No device with number: " + deviceNumber);
+            PushLog.skipped(null, Stage.LONG_POLL, null, Code.DEVICE_NOT_FOUND);
             resp.sendError(404);
             return;
         }
@@ -155,11 +167,7 @@ public class LongPollingServlet extends HttpServlet {
         asyncContext.addListener(new AsyncListener() {
             @Override
             public void onComplete(AsyncEvent event) throws IOException {
-                log.debug("onComplete");
                 List<PushMessage> messages = pushSenderPolling.getPendingMessages(event.getAsyncContext());
-                if (messages.size() > 0) {
-                    log.info("Delivering push-messages to device '{}': {}", deviceNumber, messages);
-                }
                 StringBuilder sb = new StringBuilder();
                 sb.append("{\"status\":\"OK\",\"message\":null,\"data\":[");
                 boolean firstEntry = true;
@@ -173,17 +181,25 @@ public class LongPollingServlet extends HttpServlet {
                 }
                 sb.append("]}");
                 try {
-                    log.debug("Buffer size: " + resp.getBufferSize());
                     resp.setStatus(200);
                     resp.setContentType("application/json");
                     resp.getOutputStream().write(sb.toString().getBytes("UTF-8"));
                     resp.getOutputStream().flush();
-                    log.debug("Succesfully delivered");
+                    for (PushMessage message : messages) {
+                        PushLog.info(message.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.WRITTEN);
+                    }
                 } catch (Exception e) {
-                    log.warn("Failed to deliver push messages to device '{}': {}", deviceNumber, e.getMessage());
+                    for (PushMessage message : messages) {
+                        PushLog.failed(message.getCorrelationId(), Stage.LONG_POLL, 1, Code.WRITE_FAILED);
+                    }
                     // Put pending messages back to the database
                     for (PushMessage m : messages) {
-                        notificationDAO.send(m);
+                        try {
+                            notificationDAO.send(m);
+                            PushLog.info(m.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.REQUEUED);
+                        } catch (RuntimeException requeueFailure) {
+                            throw PushLog.failure(m.getCorrelationId(), Stage.LONG_POLL, 1, Code.REQUEUE_FAILED);
+                        }
                     }
                 }
                 pushSenderPolling.unregister(event.getAsyncContext());
@@ -191,24 +207,26 @@ public class LongPollingServlet extends HttpServlet {
 
             @Override
             public void onTimeout(AsyncEvent event) throws IOException {
-                log.debug("onTimeout");
                 // Timeout is followed by the Complete event, so nothing to do here
             }
 
             @Override
             public void onError(AsyncEvent event) throws IOException {
-                log.debug("onError");
-                pushSenderPolling.unregister(event.getAsyncContext());
+                pushSenderPolling.unregisterOnError(event.getAsyncContext());
             }
 
             @Override
             public void onStartAsync(AsyncEvent event) throws IOException {
-                log.debug("onStartAsync");
             }
         });
 
         pushSenderPolling.register(device.getId(), asyncContext);
-        List<PushMessage> offlineMessages = notificationDAO.getPendingMessagesForDelivery(device.getId());
+        List<PushMessage> offlineMessages;
+        try {
+            offlineMessages = notificationDAO.getPendingMessagesForDelivery(device.getId());
+        } catch (RuntimeException e) {
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
+        }
         if (offlineMessages.size() > 0) {
             // This function completes the inquiry
             pushSenderPolling.sendPending(device.getId(), offlineMessages);

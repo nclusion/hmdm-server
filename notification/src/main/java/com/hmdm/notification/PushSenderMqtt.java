@@ -3,6 +3,9 @@ package com.hmdm.notification;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.guice.module.NotificationMqttTaskModule;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.UnsecureDAO;
@@ -10,10 +13,13 @@ import com.hmdm.persistence.domain.Device;
 import com.hmdm.util.BackgroundTaskRunnerService;
 import com.hmdm.util.CryptoUtil;
 import org.apache.activemq.ActiveMQConnectionFactory;
+import org.eclipse.paho.client.mqttv3.IMqttClient;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
+import org.eclipse.paho.client.mqttv3.logging.JSR47Logger;
+import org.eclipse.paho.client.mqttv3.logging.LoggerFactory;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import org.fusesource.mqtt.client.MQTTException;
 
@@ -28,7 +34,7 @@ public class PushSenderMqtt implements PushSender {
     private boolean mqttAuth;
     private String mqttAdminPassword;
     private UnsecureDAO unsecureDAO;
-    private MqttClient client;
+    private IMqttClient client;
     private MqttThrottledSender throttledSender;
     private BackgroundTaskRunnerService taskRunner;
     private MemoryPersistence persistence = new MemoryPersistence();
@@ -53,10 +59,27 @@ public class PushSenderMqtt implements PushSender {
         this.unsecureDAO = unsecureDAO;
     }
 
+    // Paho bypasses SLF4J and can trace topics and wire data through java.util.logging.
+    // Its factory instantiates this adapter by name before creating the client.
+    public static final class QuietPahoLogger extends JSR47Logger {
+        @Override public boolean isLoggable(int level) { return false; }
+
+        @Override
+        public void log(int level, String source, String method, String message, Object[] args, Throwable cause) {}
+
+        @Override
+        public void trace(int level, String source, String method, String message, Object[] args, Throwable cause) {}
+    }
+
+    IMqttClient createClient() throws MqttException {
+        LoggerFactory.setLogger(QuietPahoLogger.class.getName());
+        return new MqttClient("tcp://" + serverUri, "HMDMServer" + clientTag, persistence);
+    }
+
     @Override
     public void init() {
         try {
-            client = new MqttClient("tcp://" + serverUri, "HMDMServer" + clientTag, persistence);
+            client = createClient();
             MqttConnectOptions options = new MqttConnectOptions();
             options.setCleanSession(true);
             options.setAutomaticReconnect(true);
@@ -71,21 +94,29 @@ public class PushSenderMqtt implements PushSender {
                 taskRunner.submitTask(throttledSender);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            PushLog.failed(null, Stage.BROKER, null, Code.CONNECT_FAILED);
         }
     }
 
     @Override
     public int send(PushMessage message) {
-        if (client == null || !client.isConnected()) {
-            // Not initialized
-            return 0;
+        String id = message.getCorrelationId();
+        Device device;
+        try {
+            if (client == null || !client.isConnected()) {
+                if (serverUri != null && !serverUri.isEmpty()) {
+                    PushLog.skipped(id, Stage.PUBLISH, 1, Code.UNAVAILABLE);
+                }
+                return 0;
+            }
+            // Since this method is used by scheduled task service which is impersonated,
+            // we use UnsecureDAO here (which doesn't check the signed user).
+            device = unsecureDAO.getDeviceById(message.getDeviceId());
+        } catch (RuntimeException e) {
+            throw PushLog.failure(id, Stage.PUBLISH, 1, Code.LOOKUP_FAILED);
         }
-        // Since this method is used by scheduled task service which is impersonated,
-        // we use UnsecureDAO here (which doesn't check the signed user).
-        Device device = unsecureDAO.getDeviceById(message.getDeviceId());
         if (device == null) {
-            // We shouldn't be here!
+            PushLog.skipped(id, Stage.PUBLISH, 1, Code.DEVICE_NOT_FOUND);
             return 0;
         }
         try {
@@ -100,12 +131,13 @@ public class PushSenderMqtt implements PushSender {
             String number = device.getOldNumber() == null ? device.getNumber() : device.getOldNumber();
             if (mqttDelay == 0) {
                 client.publish(number, mqttMessage);
+                PushLog.info(id, Stage.PUBLISH, 1, Outcome.PUBLISHED);
             } else {
-                throttledSender.send(new MqttEnvelope(number, mqttMessage));
+                throttledSender.send(new MqttEnvelope(number, mqttMessage, id));
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            PushLog.failed(id, Stage.PUBLISH, 1, Code.PUBLISH_FAILED);
         }
         return 0;
     }

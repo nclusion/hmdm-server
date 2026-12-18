@@ -38,7 +38,7 @@ public class BaseIPFilter {
 
         public boolean match(byte[] ip) {
             if (ip.length != mask.length) {
-                logger.warn("Wrong IP address length: " + ip.length);
+                logger.warn("stage=IP_FILTER transport=HTTP outcome=REJECTED errorCode=INVALID_ADDRESS");
                 return false;
             }
             for (int i = 0; i < ip.length; i++) {
@@ -80,7 +80,7 @@ public class BaseIPFilter {
                 try {
                     whitelist.add(new Net(net));
                 } catch (Exception e) {
-                    logger.error(e.getMessage());
+                    logger.error("stage=IP_FILTER transport=HTTP outcome=FAILED errorCode=INVALID_NETWORK");
                 }
             }
         }
@@ -106,7 +106,7 @@ public class BaseIPFilter {
             addr = InetAddress.getByName(ipStr);
         } catch (UnknownHostException e) {
             // We shouldn't be here!
-            logger.warn(e.getMessage());
+            logger.warn("stage=IP_FILTER transport=HTTP outcome=REJECTED errorCode=INVALID_ADDRESS");
             // Attempt to hack? Let's block it!
             return false;
         }
@@ -116,7 +116,7 @@ public class BaseIPFilter {
                 return true;
             }
         }
-        logger.info(ipStr + " doesn't match the whitelist, blocked");
+        logger.info("stage=IP_FILTER transport=HTTP outcome=REJECTED errorCode=ADDRESS_BLOCKED");
         return false;
     }
 

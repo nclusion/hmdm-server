@@ -21,6 +21,10 @@
 
 package com.hmdm.plugins.messaging.rest;
 
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushService;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.DeviceDAO;
@@ -35,13 +39,10 @@ import com.hmdm.plugins.messaging.rest.json.SendRequest;
 import com.hmdm.rest.json.PaginatedData;
 import com.hmdm.rest.json.Response;
 import com.hmdm.security.SecurityContext;
-import com.hmdm.security.SecurityException;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.ApiParam;
 import io.swagger.annotations.Authorization;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -60,8 +61,6 @@ import java.util.List;
 @Path("/plugins/messaging")
 @Api(tags = {"Messaging plugin"})
 public class MessagingResource {
-
-    private static final Logger logger = LoggerFactory.getLogger(MessagingResource.class);
 
     /**
      * <p>An interface to message records persistence.</p>
@@ -131,7 +130,7 @@ public class MessagingResource {
 
             return Response.OK(new PaginatedData<>(records, count));
         } catch (Exception e) {
-            logger.error("Failed to search the message records due to unexpected error. Filter: {}", filter, e);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }
@@ -147,12 +146,12 @@ public class MessagingResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response sendMessage(SendRequest sendRequest) {
+        String id = PushLog.correlationId(null);
         try {
             final boolean canSendMessages = SecurityContext.get().hasPermission("plugin_messaging_send");
 
             if (!canSendMessages) {
-                logger.error("Unauthorized attempt to send a message",
-                        SecurityException.onCustomerDataAccessViolation(0, "message"));
+                PushLog.failed(id, Stage.TEXT, null, Code.FORBIDDEN);
                 return Response.PERMISSION_DENIED();
             }
 
@@ -165,14 +164,14 @@ public class MessagingResource {
                     Device device = deviceDAO.getDeviceByNumber(sendRequest.getDeviceNumber());
                     if (device == null) {
                         String error = "Attempt to send message to wrong device number " + sendRequest.getDeviceNumber();
-                        logger.error(error);
+                        PushLog.failed(id, Stage.TEXT, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     message.setDeviceId(device.getId());
                     messages.add(message);
                 } else {
                     String error = "Empty device number while trying to send a message!";
-                    logger.error(error);
+                    PushLog.failed(id, Stage.TEXT, null, Code.INVALID_TARGET);
                     return Response.ERROR(error);
                 }
             } else {
@@ -183,7 +182,7 @@ public class MessagingResource {
                 if (sendRequest.getScope().equals("group")) {
                     if (sendRequest.getGroupId() == null || sendRequest.getGroupId() == 0) {
                         String error = "Empty group id while trying to send a message to group!";
-                        logger.error(error);
+                        PushLog.failed(id, Stage.TEXT, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     dsr.setGroupId(sendRequest.getGroupId());
@@ -191,7 +190,7 @@ public class MessagingResource {
                 else if (sendRequest.getScope().equals("configuration")) {
                     if (sendRequest.getConfigurationId() == null || sendRequest.getConfigurationId() == 0) {
                         String error = "Empty configuration id while trying to send a message to configuration!";
-                        logger.error(error);
+                        PushLog.failed(id, Stage.TEXT, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     dsr.setConfigurationId(sendRequest.getConfigurationId());
@@ -206,34 +205,39 @@ public class MessagingResource {
                 }
             }
 
+            if (messages.isEmpty()) {
+                PushLog.skipped(id, Stage.TEXT, 0, Code.NO_TARGETS);
+            }
             for (Message message : messages) {
                 message.setMessage(sendRequest.getMessage());
                 message.setTs(System.currentTimeMillis());
-                sendSingleMessage(message);
+                sendSingleMessage(message, id);
             }
 
             return Response.OK();
         } catch (Exception e) {
-            logger.error("Unexpected error when sending a message", e);
+            PushLog.failed(id, Stage.TEXT, null, Code.SEND_FAILED);
             return Response.ERROR();
         }
     }
 
-    private boolean sendSingleMessage(Message message) {
+    private boolean sendSingleMessage(Message message, String id) {
          try {
              this.messagingDAO.insertMessage(message);
 
              PushMessage pushMessage = new PushMessage();
+             pushMessage.setCorrelationId(id);
              pushMessage.setDeviceId(message.getDeviceId());
              pushMessage.setPayload("{id:" + message.getId() + ",text:\"" + message.getMessage().trim().replace("\"", "\\\"") + "\"}");
              pushMessage.setMessageType("textMessage");
 
              this.pushService.send(pushMessage);
 
+             PushLog.info(id, Stage.TEXT, 1, Outcome.SUBMITTED);
              return true;
 
          } catch (Exception e) {
-             logger.error("Unexpected error when sending a message to " + message.getDeviceId(), e);
+             PushLog.failed(id, Stage.TEXT, 1, Code.SEND_FAILED);
              return false;
          }
     }
@@ -250,13 +254,16 @@ public class MessagingResource {
         final boolean canSendMessages = SecurityContext.get().hasPermission("plugin_messaging_delete");
 
         if (!(canSendMessages)) {
-            logger.error("Unauthorized attempt to delete message",
-                    SecurityException.onCustomerDataAccessViolation(id, "message"));
+            PushLog.failed(null, Stage.HISTORY, null, Code.FORBIDDEN);
             return Response.PERMISSION_DENIED();
         }
 
-        this.messagingDAO.deleteMessage(id);
-        return Response.OK();
+        try {
+            this.messagingDAO.deleteMessage(id);
+            return Response.OK();
+        } catch (Exception e) {
+            throw PushLog.failure(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
+        }
     }
 
 
@@ -274,8 +281,7 @@ public class MessagingResource {
             final boolean canPurgeMessages = SecurityContext.get().hasPermission("plugin_messaging_delete");
 
             if (!canPurgeMessages) {
-                logger.error("Unauthorized attempt to purge old messages",
-                        SecurityException.onCustomerDataAccessViolation(0, "message"));
+                PushLog.failed(null, Stage.HISTORY, null, Code.FORBIDDEN);
                 return Response.PERMISSION_DENIED();
             }
 
@@ -283,7 +289,7 @@ public class MessagingResource {
 
             return Response.OK();
         } catch (Exception e) {
-            logger.error("Unexpected error when purging old messages", e);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.ERROR();
         }
     }
@@ -298,14 +304,14 @@ public class MessagingResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response setMessageStatus(@PathParam("id") Integer id, @PathParam("status") Integer status) {
         if (status == null || status < 0 || status > Message.STATUS_READ) {
-            logger.error("Wrong status " + status + " for message id " + id);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.ERROR();
         }
         try {
             this.messagingDAO.updateMessageStatus(id, status);
             return Response.OK();
         } catch (Exception e) {
-            logger.error("Unexpected error when marking the message " + id + " as read", e);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.ERROR();
         }
     }

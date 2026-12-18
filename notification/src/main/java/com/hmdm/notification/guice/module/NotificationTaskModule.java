@@ -22,9 +22,11 @@
 package com.hmdm.notification.guice.module;
 
 import com.google.inject.Inject;
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.persistence.NotificationDAO;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -60,7 +62,6 @@ public class NotificationTaskModule {
      * <p>A task to delete the push messages with lifespans longer than pre-defined limits.</p>
      */
     public static class MessagePurgeWorker implements Runnable {
-        private final static Logger log = LoggerFactory.getLogger(MessagePurgeWorker.class);
         private final NotificationDAO notificationDAO;
 
         public MessagePurgeWorker(NotificationDAO notificationDAO) {
@@ -69,12 +70,12 @@ public class NotificationTaskModule {
 
         @Override
         public void run() {
-            log.info("Starting the iteration ...");
+            String id = PushLog.correlationId(null);
             try {
                 this.notificationDAO.purgeMessages(3600, 7 * 24 * 3600);
-                log.info("Finished the iteration.");
+                PushLog.info(id, Stage.PURGE, null, Outcome.PURGED);
             } catch (Exception e) {
-                log.error("Unexpected error when purging the push messages", e);
+                PushLog.failed(id, Stage.PURGE, null, Code.PURGE_FAILED);
             }
         }
     }

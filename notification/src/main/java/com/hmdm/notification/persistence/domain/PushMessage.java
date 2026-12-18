@@ -21,7 +21,8 @@
 
 package com.hmdm.notification.persistence.domain;
 
-import com.hmdm.persistence.domain.CustomerData;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.hmdm.notification.PushLog;
 import com.hmdm.util.StringUtil;
 
 import java.io.Serializable;
@@ -42,6 +43,19 @@ public class PushMessage implements Serializable {
     private int deviceId;
 
     private String payload;
+    private String correlationId;
+
+    @JsonIgnore
+    public String getCorrelationId() {
+        if (correlationId == null) {
+            correlationId = PushLog.correlationId(null);
+        }
+        return correlationId;
+    }
+
+    public void setCorrelationId(String correlationId) {
+        this.correlationId = PushLog.correlationId(correlationId);
+    }
 
     public static final String TYPE_APP_CONFIG_UPDATED = "appConfigUpdated";
     public static final String TYPE_CONFIG_UPDATED = "configUpdated";
@@ -93,12 +107,7 @@ public class PushMessage implements Serializable {
 
     @Override
     public String toString() {
-        return "PushMessage{" +
-                "id=" + id +
-                ", messageType='" + messageType + '\'' +
-                ", deviceId='" + deviceId + '\'' +
-                ", payload='" + payload + '\'' +
-                '}';
+        return "correlationId=" + getCorrelationId();
     }
 
     public String toJsonString() {

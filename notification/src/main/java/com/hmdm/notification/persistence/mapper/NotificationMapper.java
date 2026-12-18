@@ -56,8 +56,8 @@ public interface NotificationMapper {
 
     void markMessagesAsDelivered(@Param("messageIds") List<Integer> messageIds);
 
-    @Insert("INSERT INTO pushMessages (messageType, deviceId, payload) " +
-            "VALUES (#{messageType}, #{deviceId}, #{payload})")
+    @Insert("INSERT INTO pushMessages (messageType, deviceId, payload, correlationId) " +
+            "VALUES (#{messageType}, #{deviceId}, #{payload}, #{correlationId})")
     @SelectKey( statement = "SELECT currval('pushmessages_id_seq')", keyColumn = "id", keyProperty = "id", before = false, resultType = int.class )
     void insertPushMessage(PushMessage message);
 

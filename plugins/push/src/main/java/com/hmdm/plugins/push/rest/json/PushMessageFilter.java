@@ -204,17 +204,6 @@ public class PushMessageFilter implements Serializable {
 
     @Override
     public String toString() {
-        return "PushMessageFilter{" +
-                "pageSize=" + pageSize +
-                ", pageNum=" + pageNum +
-                ", deviceFilter='" + deviceFilter + '\'' +
-                ", messageFilter='" + messageFilter + '\'' +
-                ", dateFrom=" + dateFrom +
-                ", dateTo=" + dateTo +
-                ", sortValue='" + sortValue + '\'' +
-                ", customerId=" + customerId +
-                ", userId=" + userId +
-                ", export=" + export +
-                '}';
+        return "PushMessageFilter";
     }
 }

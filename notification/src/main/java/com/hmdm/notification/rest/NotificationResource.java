@@ -21,6 +21,10 @@
 
 package com.hmdm.notification.rest;
 
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import com.hmdm.notification.persistence.NotificationDAO;
@@ -33,8 +37,6 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.ApiParam;
 import io.swagger.annotations.Authorization;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
@@ -54,7 +56,6 @@ import java.util.stream.Collectors;
 @Path("/notifications")
 public class NotificationResource {
 
-    private static final Logger log = LoggerFactory.getLogger(NotificationResource.class);
     private UnsecureDAO unsecureDAO;
     private NotificationDAO notificationDAO;
 
@@ -86,7 +87,6 @@ public class NotificationResource {
     public Response getPushMessages(@PathParam("deviceNumber")
                                         @ApiParam("An identifier of device within MDM server")
                                                 String deviceNumber) {
-        log.debug("#getPushMessages: deviceNumber = {}", deviceNumber);
         try {
             Device dbDevice = this.unsecureDAO.getDeviceByNumber(deviceNumber);
             if (dbDevice == null) {
@@ -94,16 +94,19 @@ public class NotificationResource {
             }
             if (dbDevice != null) {
                 List<PushMessage> messages = this.notificationDAO.getPendingMessagesForDelivery(deviceNumber);
-                log.info("Delivering push-messages to device '{}': {}", deviceNumber, messages);
 
                 final List<PlainPushMessage> messagesToDeliver
                         = messages.stream().map(PlainPushMessage::new).collect(Collectors.toList());
+                for (PushMessage message : messages) {
+                    PushLog.info(message.getCorrelationId(), Stage.POLL, 1, Outcome.RETURNED);
+                }
                 return Response.OK(messagesToDeliver);
             } else {
+                PushLog.skipped(null, Stage.POLL, null, Code.DEVICE_NOT_FOUND);
                 return Response.DEVICE_NOT_FOUND_ERROR();
             }
         } catch (Exception e) {
-            log.error("Unexpected error when querying for pending messages for device: {}", deviceNumber, e);
+            PushLog.failed(null, Stage.POLL, null, Code.LOOKUP_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }

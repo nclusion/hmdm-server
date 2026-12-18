@@ -27,6 +27,7 @@ import javax.inject.Singleton;
 import javax.ws.rs.*;
 import javax.ws.rs.core.MediaType;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushService;
 import com.hmdm.persistence.*;
 import com.hmdm.persistence.domain.*;
@@ -204,7 +205,6 @@ public class ConfigurationResource {
                         userDAO.updateUserMainDetails(user);
                     }
                 } else {
-                    log.info("Configuration " + configuration.getName() + " updated by user "  + SecurityContext.get().getCurrentUserName());
                     this.configurationDAO.updateConfiguration(configuration);
                     this.pushService.notifyDevicesOnUpdate(configuration.getId());
                 }
@@ -212,6 +212,8 @@ public class ConfigurationResource {
 
                 return Response.OK(configuration);
             }
+        } catch (PushLog.Failure e) {
+            return Response.INTERNAL_ERROR();
         } catch (Exception e) {
             log.error("Unexpected error when saving the configuration", e);
             e.printStackTrace();

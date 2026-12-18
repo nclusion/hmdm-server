@@ -135,20 +135,15 @@ public class TokenProvider {
             Jwts.parser().setSigningKey(secretKey).parseClaimsJws(jwtToken);
             return true;
         } catch (SignatureException e) {
-            log.info("Invalid JWT signature.");
-            log.trace("Invalid JWT signature trace:", e);
+            log.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode=INVALID_SIGNATURE");
         } catch (MalformedJwtException e) {
-            log.info("Invalid JWT token.");
-            log.trace("Invalid JWT token trace:", e);
+            log.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode=INVALID_TOKEN");
         } catch (ExpiredJwtException e) {
-            log.info("Expired JWT token.");
-            log.trace("Expired JWT token trace:", e);
+            log.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode=EXPIRED_TOKEN");
         } catch (UnsupportedJwtException e) {
-            log.info("Unsupported JWT token.");
-            log.trace("Unsupported JWT token trace:", e);
+            log.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode=UNSUPPORTED_TOKEN");
         } catch (IllegalArgumentException e) {
-            log.info("JWT token compact of handler are invalid.");
-            log.trace("JWT token compact of handler are invalid trace:", e);
+            log.info("stage=AUTH transport=HTTP outcome=REJECTED errorCode=INVALID_TOKEN");
         }
         return false;
     }

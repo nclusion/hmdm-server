@@ -33,8 +33,6 @@ import com.hmdm.plugins.push.rest.json.PushScheduleFilter;
 import com.hmdm.security.SecurityContext;
 import org.apache.ibatis.annotations.Param;
 import org.mybatis.guice.transactional.Transactional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -48,8 +46,6 @@ import java.util.List;
  */
 @Singleton
 public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
-
-    private static final Logger logger = LoggerFactory.getLogger(PushScheduleDAO.class);
 
     /**
      * <p>An interface to persistence layer.</p>
@@ -213,11 +209,9 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
             try {
                  n = Integer.parseInt(ns);
             } catch (NumberFormatException e) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             if (n < 1) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             for (int i = 0; i < length; i++) {
@@ -228,14 +222,12 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
             try {
                 n = Integer.parseInt(mask);
             } catch (NumberFormatException e) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             if (startFromOne) {
                 n--;
             }
             if (n < 0 || n >= length) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             for (int i = 0; i < length; i++) {

@@ -29,8 +29,9 @@ public class PushSenderPolling implements PushSender {
     public int send(PushMessage message) {
         DeviceEntry deviceEntry = deviceIdMap.get(message.getDeviceId());
         if (deviceEntry == null) {
-            // Device is offline,
-            return notificationDAO.send(message);
+            int messageId = notificationDAO.send(message);
+            PushLog.info(message.getCorrelationId(), PushLog.Stage.QUEUE, 1, PushLog.Outcome.QUEUED);
+            return messageId;
         }
         List<PushMessage> pendingMessages = notificationDAO.getPendingMessagesForDelivery(message.getDeviceId());
         synchronized (deviceEntry.messages) {
@@ -39,7 +40,7 @@ public class PushSenderPolling implements PushSender {
             }
             deviceEntry.messages.add(message);
         }
-        deviceEntry.context.complete();
+        complete(deviceEntry);
         return 0;
     }
 
@@ -54,8 +55,19 @@ public class PushSenderPolling implements PushSender {
                 deviceEntry.messages.add(pending);
             }
         }
-        deviceEntry.context.complete();
+        complete(deviceEntry);
+    }
 
+    private void complete(DeviceEntry entry) {
+        try {
+            entry.context.complete();
+        } catch (PushLog.Failure e) {
+            throw e;
+        } catch (RuntimeException e) {
+            logAsyncFailure(entry);
+            if (e instanceof IllegalStateException) throw new IllegalStateException();
+            throw new RuntimeException();
+        }
     }
 
     public List<PushMessage> getPendingMessages(AsyncContext asyncContext) {
@@ -81,6 +93,28 @@ public class PushSenderPolling implements PushSender {
         if (deviceEntry != null) {
             deviceIdMap.remove(deviceEntry.deviceId);
             deviceContextMap.remove(asyncContext);
+        }
+    }
+
+    public void unregisterOnError(AsyncContext context) {
+        DeviceEntry entry = deviceContextMap.get(context);
+        unregister(context);
+        logAsyncFailure(entry);
+    }
+
+    private void logAsyncFailure(DeviceEntry entry) {
+        // Only the completion callback drains the queue.
+        List<PushMessage> pending = new ArrayList<>();
+        if (entry != null) {
+            synchronized (entry.messages) {
+                pending.addAll(entry.messages);
+            }
+        }
+        if (pending.isEmpty()) {
+            PushLog.failed(null, PushLog.Stage.LONG_POLL, null, PushLog.Code.ASYNC_FAILED);
+        }
+        for (PushMessage message : pending) {
+            PushLog.failed(message.getCorrelationId(), PushLog.Stage.LONG_POLL, 1, PushLog.Code.ASYNC_FAILED);
         }
     }
 

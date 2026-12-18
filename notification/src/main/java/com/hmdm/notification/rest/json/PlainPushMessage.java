@@ -40,6 +40,7 @@ public class PlainPushMessage implements Serializable {
     private String messageType;
     @ApiModelProperty("A payload for the message")
     private String payload;
+    private final transient String correlationId;
 
     /**
      * <p>Constructs new <code>PlainPushMessage</code> instance. This implementation does nothing.</p>
@@ -47,6 +48,7 @@ public class PlainPushMessage implements Serializable {
     public PlainPushMessage(PushMessage original) {
         this.messageType = original.getMessageType();
         this.payload = original.getPayload();
+        this.correlationId = original.getCorrelationId();
     }
 
     public String getMessageType() {
@@ -68,9 +70,6 @@ public class PlainPushMessage implements Serializable {
 
     @Override
     public String toString() {
-        return "PlainPushMessage{" +
-                "messageType='" + messageType + '\'' +
-                ", payload='" + payload + '\'' +
-                '}';
+        return "correlationId=" + correlationId;
     }
 }

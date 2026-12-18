@@ -2,9 +2,9 @@ package com.hmdm.notification.guice.module;
 
 import com.google.inject.AbstractModule;
 import com.google.inject.name.Names;
-import org.apache.activemq.broker.BrokerService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Stage;
 
 import javax.servlet.ServletContext;
 
@@ -62,7 +62,7 @@ public class NotificationMqttConfigModule extends AbstractModule {
                 mqttDelay = Long.parseLong(mqttDelayTag);
             }
         } catch (NumberFormatException e) {
-            e.printStackTrace();
+            PushLog.failed(null, Stage.BROKER, null, Code.INVALID_CONFIGURATION);
         }
         this.bindConstant().annotatedWith(Names.named("mqtt.message.delay")).to(mqttDelay);
 
@@ -73,7 +73,7 @@ public class NotificationMqttConfigModule extends AbstractModule {
                 pollTimeout = Long.parseLong(pollTimeoutTag);
             }
         } catch (NumberFormatException e) {
-            e.printStackTrace();
+            PushLog.failed(null, Stage.LONG_POLL, null, Code.INVALID_CONFIGURATION);
         }
         this.bindConstant().annotatedWith(Names.named("polling.timeout")).to(pollTimeout);
 

@@ -21,6 +21,7 @@
 
 package com.hmdm.plugins.deviceinfo.rest;
 
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushService;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.UnsecureDAO;
@@ -141,11 +142,13 @@ public class DeviceInfoPluginSettingsResource {
     public Response saveSettings(DeviceInfoPluginSettings settings) {
         try {
             this.settingsDAO.savePluginSettings(settings);
-            List<Device> devices = deviceDAO.getAllDevices();
+            List<Device> devices = PushService.lookupSettingsTargets(null, null, deviceDAO::getAllDevices);
             for (Device device : devices) {
                 pushService.notifyDeviceOnSettingUpdate(device.getId());
             }
             return Response.OK();
+        } catch (PushLog.Failure e) {
+            return Response.INTERNAL_ERROR();
         } catch (Exception e) {
             logger.error("Unexpected error when saving Device Info plugin settings", e);
             return Response.INTERNAL_ERROR();

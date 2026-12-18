@@ -30,12 +30,22 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class PushRequest {
     private String messageType;
+    private String correlationId;
     private String payload;
     private List<String> deviceNumbers;
     private List<String> groups;
     private Boolean broadcast;
 
     public PushRequest() {
+    }
+
+    public String getCorrelationId() {
+        return correlationId;
+    }
+
+    // This optional field used to be ignored. Non-string values must still allow delivery.
+    public void setCorrelationId(Object correlationId) {
+        this.correlationId = correlationId instanceof String ? (String) correlationId : null;
     }
 
     public String getMessageType() {
