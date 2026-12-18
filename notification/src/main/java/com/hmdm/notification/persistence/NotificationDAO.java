@@ -23,6 +23,8 @@ package com.hmdm.notification.persistence;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.hmdm.notification.PushExpiry;
+import com.hmdm.notification.PushLog;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.notification.persistence.mapper.NotificationMapper;
 import org.mybatis.guice.transactional.Transactional;
@@ -39,42 +41,36 @@ import java.util.stream.Collectors;
 public class NotificationDAO {
 
     private final NotificationMapper notificationMapper;
+    private final PushExpiry expiry;
 
-    /**
-     * <p>Constructs new <code>NotificationDAO</code> instance. This implementation does nothing.</p>
-     */
-    @Inject
     public NotificationDAO(NotificationMapper notificationMapper) {
-        this.notificationMapper = notificationMapper;
+        this(notificationMapper, new PushExpiry());
     }
 
-    /**
-     * <p>Gets the list of messages to be delivered to specified device. The returned messages are immediately marked as
-     * delivered.</p>
-     *
-     * @param deviceNumber a device number identifying the device.
-     * @return a list of messages to be delivered to device.
-     */
+    @Inject
+    public NotificationDAO(NotificationMapper notificationMapper, PushExpiry expiry) {
+        this.notificationMapper = notificationMapper;
+        this.expiry = expiry;
+    }
+
     @Transactional
     public List<PushMessage> getPendingMessagesForDelivery(String deviceNumber) {
-        final List<PushMessage> messages = this.notificationMapper.getPendingMessagesByNumber(deviceNumber);
-        if (!messages.isEmpty()) {
-            final List<Integer> messageIds = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
-            this.notificationMapper.markMessagesAsDelivered(messageIds);
-        }
-        return messages;
+        return deliver(notificationMapper.getPendingMessagesByNumber(deviceNumber, expiry.now()), PushLog.Stage.POLL);
     }
 
-    /**
-     * <p>Gets the list of messages to be delivered to specified device. The returned messages are immediately marked as
-     * delivered.</p>
-     *
-     * @param deviceId a device id in the database.
-     * @return a list of messages to be delivered to device.
-     */
     @Transactional
     public List<PushMessage> getPendingMessagesForDelivery(int deviceId) {
-        final List<PushMessage> messages = this.notificationMapper.getPendingMessagesById(deviceId);
+        return deliver(notificationMapper.getPendingMessagesById(deviceId, expiry.now()), PushLog.Stage.LONG_POLL);
+    }
+
+    private List<PushMessage> deliver(List<PushMessage> pending, PushLog.Stage stage) {
+        List<PushMessage> messages = pending.stream().filter(message -> {
+            if (message.getDeadline() != null && message.getId() == null) {
+                PushLog.skipped(message.getCorrelationId(), stage, 1, PushLog.Code.EXPIRED);
+                return false;
+            }
+            return !expiry.skip(message, stage);
+        }).collect(Collectors.toList());
         if (!messages.isEmpty()) {
             final List<Integer> messageIds = messages.stream().map(PushMessage::getId).collect(Collectors.toList());
             this.notificationMapper.markMessagesAsDelivered(messageIds);

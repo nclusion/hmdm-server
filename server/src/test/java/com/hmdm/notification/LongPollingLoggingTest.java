@@ -22,6 +22,9 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class LongPollingLoggingTest extends PushLogCapture {
+    private final PushTestClock clock = new PushTestClock();
+    private boolean expireOnOpen;
+    private boolean expireOnFailure;
     private AsyncListener listener;
     private int status;
     private String path = LongPollingServlet.BASE_PATH + DEVICE;
@@ -47,7 +50,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
         }
     };
     private int drains;
-    private final PushSenderPolling sender = new PushSenderPolling(queue) {
+    private final PushSenderPolling sender = new PushSenderPolling(queue, new PushExpiry(clock)) {
         @Override public List<PushMessage> getPendingMessages(AsyncContext context) {
             drains++;
             return super.getPendingMessages(context);
@@ -67,7 +70,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
 
     private void poll(boolean secure, String signature) throws Exception {
         LongPollingServlet servlet = new LongPollingServlet(new Devices(), queue, sender,
-                new PublicIPFilter(), 5, secure, "synthetic-credential");
+                new PublicIPFilter(), 5, secure, "synthetic-credential", new PushExpiry(clock));
         HttpServletRequest request = proxy(HttpServletRequest.class, (self, method, args) -> {
             switch (method.getName()) {
                 case "getMethod": return "GET";
@@ -82,16 +85,90 @@ public class LongPollingLoggingTest extends PushLogCapture {
                 case "sendError":
                 case "setStatus": status = (int) args[0]; break;
                 case "getStatus": return status;
-                case "getOutputStream": return new ServletOutputStream() {
-                    @Override public void write(int b) throws IOException {
-                        if (disconnected) throw new IOException(CONTENT);
-                        body.write(b);
-                    }
-                };
+                case "getOutputStream":
+                    if (expireOnOpen) clock.atDeadline();
+                    return new ServletOutputStream() {
+                        @Override public void write(int b) throws IOException {
+                            if (disconnected) {
+                                if (expireOnFailure) clock.atDeadline();
+                                throw new IOException(CONTENT);
+                            }
+                            body.write(b);
+                        }
+                    };
             }
             return null;
         });
         servlet.service(request, response);
+    }
+
+    private PushMessage worker() {
+        PushMessage message = new PushMessage("broadcast", "synthetic-worker", 987654);
+        message.setDeadline(PushTestClock.DEADLINE);
+        message.setCorrelationId(ID);
+        return message;
+    }
+
+    @Test
+    public void delayedCompletionFiltersBothStoredAndLiveMessagesWithoutChangingTheWire() throws Exception {
+        deferred = true;
+        poll(false, null);
+        offline = java.util.Arrays.asList(worker(), new PushMessage("admin", null, 987654));
+        PushMessage live = worker();
+        String liveId = "dc2508f0-f47c-4f44-93d8-cf8cb16fe006";
+        live.setCorrelationId(liveId);
+        sender.send(live);
+        clock.atDeadline();
+        listener.onComplete(new AsyncEvent(context));
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[{\"messageType\":\"admin\",\"payload\":null}]}",
+                body.toString("UTF-8"));
+        for (String id : java.util.Arrays.asList(ID, liveId)) {
+            expect(Level.WARN, id + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+            expectAbsent(id + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=WRITTEN");
+        }
+    }
+
+    @Test
+    public void rechecksAfterOpeningTheOutputStreamAndWritesAnEmptyBatch() throws Exception {
+        offline = Collections.singletonList(worker());
+        expireOnOpen = true;
+        poll(false, null);
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[]}", body.toString("UTF-8"));
+        assertEquals(0, requeueAttempts);
+        expect(Level.WARN, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+    }
+
+    @Test
+    public void failedWriteKeepsTheOriginalDeadlineAcrossReconnects() throws Exception {
+        disconnected = true;
+        poll(false, null);
+        sender.send(worker());
+        assertEquals(1, requeued.size());
+        assertEquals(PushTestClock.DEADLINE, requeued.get(0).getDeadline());
+        assertEquals(ID, requeued.get(0).getCorrelationId());
+        offline = requeued;
+        disconnected = false;
+        poll(false, null);
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[{\"messageType\":\"broadcast\","
+                + "\"payload\":\"synthetic-worker\"}]}", body.toString("UTF-8"));
+        body.reset();
+        clock.atDeadline();
+        poll(false, null);
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[]}", body.toString("UTF-8"));
+        body.reset();
+        clock.afterDeadline();
+        poll(false, null);
+        assertEquals("{\"status\":\"OK\",\"message\":null,\"data\":[]}", body.toString("UTF-8"));
+    }
+
+    @Test
+    public void expiredDuringWriteIsNotRequeuedButTheAdministrativeMessageStillIs() throws Exception {
+        disconnected = expireOnFailure = true;
+        PushMessage admin = new PushMessage("admin", null, 987654);
+        offline = java.util.Arrays.asList(worker(), admin);
+        poll(false, null);
+        assertEquals(Collections.singletonList(admin), requeued);
+        expect(Level.WARN, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
     }
 
     @Test

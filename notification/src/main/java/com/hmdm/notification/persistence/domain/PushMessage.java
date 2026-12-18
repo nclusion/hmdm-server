@@ -26,6 +26,7 @@ import com.hmdm.notification.PushLog;
 import com.hmdm.util.StringUtil;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 
 /**
  * <p>A single message to be pushed to a single device.</p>
@@ -44,6 +45,17 @@ public class PushMessage implements Serializable {
 
     private String payload;
     private String correlationId;
+    private BigDecimal deadline;
+
+    // Null for administrative pushes and messages queued before worker expiry was introduced.
+    @JsonIgnore
+    public BigDecimal getDeadline() {
+        return deadline;
+    }
+
+    public void setDeadline(BigDecimal deadline) {
+        this.deadline = deadline;
+    }
 
     @JsonIgnore
     public String getCorrelationId() {

@@ -39,6 +39,7 @@ public class PushSenderMqtt implements PushSender {
     private BackgroundTaskRunnerService taskRunner;
     private MemoryPersistence persistence = new MemoryPersistence();
     private long mqttDelay;
+    private final PushExpiry expiry;
 
     @Inject
     public PushSenderMqtt(@Named("mqtt.server.uri") String serverUri,
@@ -48,7 +49,9 @@ public class PushSenderMqtt implements PushSender {
                           @Named("mqtt.message.delay") long mqttDelay,
                           MqttThrottledSender throttledSender,
                           BackgroundTaskRunnerService taskRunner,
-                          UnsecureDAO unsecureDAO) {
+                          UnsecureDAO unsecureDAO,
+                          PushExpiry expiry) {
+        this.expiry = expiry;
         this.serverUri = serverUri;
         this.clientTag = clientTag;
         this.mqttAuth = mqttAuth;
@@ -129,11 +132,12 @@ public class PushSenderMqtt implements PushSender {
             MqttMessage mqttMessage = new MqttMessage(strMessage.getBytes());
             mqttMessage.setQos(2);
             String number = device.getOldNumber() == null ? device.getNumber() : device.getOldNumber();
+            if (expiry.skip(message, Stage.PUBLISH)) return 0;
             if (mqttDelay == 0) {
                 client.publish(number, mqttMessage);
                 PushLog.info(id, Stage.PUBLISH, 1, Outcome.PUBLISHED);
             } else {
-                throttledSender.send(new MqttEnvelope(number, mqttMessage, id));
+                throttledSender.send(new MqttEnvelope(number, mqttMessage, id, message.getDeadline()));
             }
 
         } catch (Exception e) {

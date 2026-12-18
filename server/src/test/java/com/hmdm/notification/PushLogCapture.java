@@ -89,6 +89,10 @@ public abstract class PushLogCapture {
         assertEquals(expected.toString(), events.toString());
     }
 
+    void expectAbsent(String text) {
+        assertFalse(output.toString(), output.toString().contains(text));
+    }
+
     void expect(Level severity, String text) {
         if (severity.isGreaterOrEqual(level)) {
             assertTrue(output.toString(), output.toString().contains(text));

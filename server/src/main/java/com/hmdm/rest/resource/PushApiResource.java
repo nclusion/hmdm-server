@@ -21,6 +21,7 @@
 
 package com.hmdm.rest.resource;
 
+import com.hmdm.notification.PushExpiry;
 import com.hmdm.notification.PushLog;
 import com.hmdm.notification.PushLog.Code;
 import com.hmdm.notification.PushLog.Outcome;
@@ -45,6 +46,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import javax.ws.rs.*;
 import javax.ws.rs.core.MediaType;
+import java.math.BigDecimal;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -66,6 +68,7 @@ public class PushApiResource {
     private DeviceDAO deviceDAO;
 
     private GroupDAO groupDAO;
+    private PushExpiry expiry;
 
     public PushApiResource() {
     }
@@ -74,7 +77,8 @@ public class PushApiResource {
      * <p>Constructs new <code>PushApiResource</code> instance. This implementation does nothing.</p>
      */
     @Inject
-    public PushApiResource(PushService pushService, DeviceDAO deviceDAO, GroupDAO groupDAO) {
+    public PushApiResource(PushService pushService, DeviceDAO deviceDAO, GroupDAO groupDAO, PushExpiry expiry) {
+        this.expiry = expiry;
         this.pushService = pushService;
         this.deviceDAO = deviceDAO;
         this.groupDAO = groupDAO;
@@ -143,6 +147,8 @@ public class PushApiResource {
             PushLog.failed(id, Stage.API, null, Code.INVALID_TARGET);
             throw new BadRequestException();
         }
+        BigDecimal deadline = PushExpiry.epochSeconds(((WorkerPushReader.Validated) request).getDeadline());
+        requireFresh(deadline, id);
         Device device;
         try {
             device = deviceDAO.getDeviceByNumber(request.getDeviceNumbers().get(0));
@@ -156,15 +162,24 @@ public class PushApiResource {
             PushLog.failed(id, Stage.API, null, Code.DEVICE_NOT_FOUND);
             throw new BadRequestException();
         }
+        requireFresh(deadline, id);
         try {
             PushMessage message = new PushMessage("broadcast", request.getPayload(), device.getId());
             message.setCorrelationId(id);
+            message.setDeadline(deadline);
             pushService.send(message);
             PushLog.info(id, Stage.API, 1, Outcome.SUBMITTED);
             return Response.OK();
         } catch (Exception failure) {
             PushLog.failed(id, Stage.API, null, Code.SEND_FAILED);
             throw new InternalServerErrorException();
+        }
+    }
+
+    private void requireFresh(BigDecimal deadline, String id) {
+        if (expiry.skip(deadline, id, Stage.API)) {
+            throw new BadRequestException(javax.ws.rs.core.Response.status(400)
+                    .type(MediaType.APPLICATION_JSON).entity("{\"errorCode\":\"EXPIRED\"}").build());
         }
     }
 

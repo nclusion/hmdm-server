@@ -2,7 +2,6 @@ package com.hmdm.notification;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.google.inject.name.Named;
 import com.hmdm.notification.persistence.NotificationDAO;
 import com.hmdm.notification.persistence.domain.PushMessage;
 
@@ -12,11 +11,17 @@ import java.util.*;
 @Singleton
 public class PushSenderPolling implements PushSender {
     private final NotificationDAO notificationDAO;
+    private final PushExpiry expiry;
     private final Map<Integer, DeviceEntry> deviceIdMap = new HashMap<>();
     private final Map<AsyncContext, DeviceEntry> deviceContextMap = new HashMap<>();
 
-    @Inject
     public PushSenderPolling(NotificationDAO notificationDAO) {
+        this(notificationDAO, new PushExpiry());
+    }
+
+    @Inject
+    public PushSenderPolling(NotificationDAO notificationDAO, PushExpiry expiry) {
+        this.expiry = expiry;
         this.notificationDAO = notificationDAO;
     }
 
@@ -27,6 +32,7 @@ public class PushSenderPolling implements PushSender {
 
     @Override
     public int send(PushMessage message) {
+        if (expiry.skip(message, PushLog.Stage.QUEUE)) return 0;
         DeviceEntry deviceEntry = deviceIdMap.get(message.getDeviceId());
         if (deviceEntry == null) {
             int messageId = notificationDAO.send(message);

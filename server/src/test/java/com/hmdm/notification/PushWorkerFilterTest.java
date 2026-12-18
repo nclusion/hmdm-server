@@ -76,6 +76,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
     private boolean enabled = true;
     private boolean unavailable;
     private boolean failSend;
+    private PushTestClock lookupClock;
     private boolean missingRow;
     private String additionalHeader;
     private int lookups;
@@ -319,6 +320,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
     private ApplicationHandler application() {
         DeviceMapper mapper = proxy(DeviceMapper.class, (self, call, args) -> {
             if (!"getDeviceByNumber".equals(call.getName())) throw new AssertionError();
+            if (lookupClock != null) lookupClock.atDeadline();
             if ("synthetic-failure".equals(args[0])) throw new IllegalArgumentException(CONTENT);
             Device device = device();
             if ("synthetic-other".equals(args[0])) {
@@ -347,8 +349,9 @@ public class PushWorkerFilterTest extends PushLogCapture {
                 return group;
             }
         };
+        PushExpiry expiry = new PushExpiry(lookupClock == null ? CLOCK : lookupClock);
         ResourceConfig resources = new ResourceConfig()
-                .registerInstances(new PushApiResource(service, devices, groups))
+                .registerInstances(new PushApiResource(service, devices, groups, expiry))
                 .register(JacksonFeature.class);
         resources.packages("com.hmdm.push").registerInstances(new PushWorkerAccessResource(access));
         return new ApplicationHandler(resources);
@@ -376,8 +379,62 @@ public class PushWorkerFilterTest extends PushLogCapture {
     private ObjectNode body(String pkg) {
         ObjectNode body = json.createObjectNode().put("correlationId", ID).put("messageType", "broadcast")
                 .put("payload", "{\"pkg\":\"" + pkg + "\",\"extra\":{\"count\":1,\"ok\":true}}");
+        body.put("deadline", CLOCK.instant().plusSeconds(60).toString());
         body.putArray("deviceNumbers").add(DEVICE);
         return body;
+    }
+
+    @Test
+    public void workerRequiresAValidUtcDeadline() throws Exception {
+        String token = sign(claims());
+        ObjectNode missing = body(APP);
+        missing.remove("deadline");
+        for (ObjectNode invalid : Arrays.asList(missing, body(APP).putNull("deadline"),
+                body(APP).put("deadline", NOW), body(APP).put("deadline", CONTENT),
+                body(APP).put("deadline", "2030-01-01T12:00:00+01:00"))) {
+            assertEquals(400, http("POST", PUSH, token, invalid.toString()));
+            assertEquals("", result);
+        }
+        assertTrue(sent.isEmpty());
+        expect(Level.ERROR, ID + " stage=API transport=HTTP outcome=FAILED errorCode=INVALID_DEADLINE");
+    }
+
+    @Test
+    public void expiredWorkerPushIsRejectedBeforeLookupOrSend() throws Exception {
+        String token = sign(claims());
+        for (long delta : new long[]{0, -1}) {
+            ObjectNode expired = body(APP).put("deadline", CLOCK.instant().plusNanos(delta).toString());
+            expired.putArray("deviceNumbers").add("synthetic-failure");
+            assertEquals(400, http("POST", PUSH, token, expired.toString()));
+            assertEquals("{\"errorCode\":\"EXPIRED\"}", result);
+        }
+        assertTrue(sent.isEmpty());
+        expect(Level.WARN, ID + " stage=API transport=HTTP targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+    }
+
+    @Test
+    public void expiredDuringLookupIsRejectedBeforeSubmission() throws Exception {
+        lookupClock = new PushTestClock();
+        ObjectNode request = body(APP).put("deadline", "1970-01-01T00:00:10Z");
+        assertEquals(400, http("POST", PUSH, sign(claims()), request.toString()));
+        assertEquals("{\"errorCode\":\"EXPIRED\"}", result);
+        assertTrue(sent.isEmpty());
+        expect(Level.WARN, ID + " stage=API transport=HTTP targetCount=1 outcome=SKIPPED errorCode=EXPIRED");
+    }
+
+    @Test
+    public void onlyWorkerSendsCarryTheOriginalDeadline() throws Exception {
+        String token = sign(claims());
+        String payload = "{\"pkg\":\"" + APP + "\",\"extra\":{\"deadline\":\"synthetic\"}}";
+        ObjectNode request = body(APP).put("deadline", CLOCK.instant().plusNanos(1).toString()).put("payload", payload);
+        assertEquals(200, http("POST", PUSH, token, request.toString()));
+        assertEquals(new java.math.BigDecimal("1800000000.000000001"), sent.get(0).getDeadline());
+        assertEquals(payload, sent.get(0).getPayload());
+        assertFalse(json.valueToTree(sent.get(0)).has("deadline"));
+        request.put("worker", true).put("deadline", "2000-01-01T00:00:00Z");
+        assertEquals(200, http("POST", PUSH, null, request.toString()));
+        assertNull(sent.get(1).getDeadline());
+        assertEquals(payload, sent.get(1).getPayload());
     }
 
     @Test
@@ -492,6 +549,7 @@ public class PushWorkerFilterTest extends PushLogCapture {
                 for (PushMessage message : sent) {
                     assertEquals(987654, (int) message.getDeviceId());
                     assertEquals(body("synthetic.unapproved").path("payload").textValue(), message.getPayload());
+                    assertNull(message.getDeadline());
                     assertEquals("synthetic-type", message.getMessageType());
                     assertEquals(ID, message.getCorrelationId());
                 }
