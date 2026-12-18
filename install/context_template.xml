@@ -56,6 +56,13 @@
     <!-- Fast device search by last characters, here's the length -->
     <Parameter name="device.fast.search.chars" value="5"/>
 
+    <!-- Optional worker access. Leave empty to disable. -->
+    <Parameter name="push.worker.environment" value=""/>
+    <Parameter name="push.worker.audience" value=""/>
+    <Parameter name="push.worker.subject" value=""/>
+    <Parameter name="push.worker.customer.id" value=""/>
+    <Parameter name="push.worker.packages" value=""/>
+
     <!-- Optional tag for MQTT authentication for more security
          (supported by Headwind MDM launcher v5.05 and above) -->
     <Parameter name="mqtt.auth" value="1"/>

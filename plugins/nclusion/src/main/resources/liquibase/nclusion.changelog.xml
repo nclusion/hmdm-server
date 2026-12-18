@@ -82,4 +82,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="18.12.26-12:00" author="nclusion" context="common">
+        <comment>Persist the emergency cutoff across restarts and instances.</comment>
+        <sql>
+            CREATE TABLE pushWorkerAccess (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                enabled BOOLEAN NOT NULL
+            );
+            INSERT INTO pushWorkerAccess (id, enabled) VALUES (1, FALSE);
+        </sql>
+        <rollback>DROP TABLE pushWorkerAccess;</rollback>
+    </changeSet>
+
 </databaseChangeLog>

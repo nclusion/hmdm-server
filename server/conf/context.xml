@@ -46,6 +46,13 @@
     <!-- Fast device search by last characters, here's the length -->
     <Parameter name="device.fast.search.chars" value="${device.fast.search.chars}"/>
 
+    <!-- Optional worker access. Leave empty to disable. -->
+    <Parameter name="push.worker.environment" value="${push.worker.environment}"/>
+    <Parameter name="push.worker.audience" value="${push.worker.audience}"/>
+    <Parameter name="push.worker.subject" value="${push.worker.subject}"/>
+    <Parameter name="push.worker.customer.id" value="${push.worker.customer.id}"/>
+    <Parameter name="push.worker.packages" value="${push.worker.packages}"/>
+
     <!-- Set to 1 if an external MQTT server must be used (ActiveMQ Classic is recommended) -->
     <Parameter name="mqtt.external" value="${mqtt.external}"/>
 

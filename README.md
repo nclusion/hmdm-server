@@ -41,6 +41,63 @@ Headwind MDM control panel is cross-platform (it is written in Java and uses Tom
  - Perform the factory reset on your Android device, tap 7 times on the welcome screen
  - Follow the instructions to scan a QR code and enroll the mobile agent
  
+## Restricted push worker
+
+The worker can call only `POST /rest/private/push` with a Google ID token in
+the Authorization bearer header. Give each environment its own audience and
+service account. Set these Tomcat context parameters privately and restart
+to pick up configuration changes. All five are required.
+
+| Parameter | Required value |
+| --- | --- |
+| `push.worker.environment` | `dev` or `prod` |
+| `push.worker.audience` | Exact single-string audience |
+| `push.worker.subject` | Exact service account subject |
+| `push.worker.customer.id` | Positive customer ID for device lookup |
+| `push.worker.packages` | Comma-separated approved package names, empty by default |
+
+Only `dev` can approve `com.nclusion.pushtest.dev`. In production this entry
+is ignored even if copied into the list. Configure the existing private IP
+filter to allow the worker if an address restriction is in use.
+
+The fork's Liquibase migration starts worker access **disabled**. A signed-in
+super-admin can issue an empty `PUT /rest/private/push-worker/restore` to enable
+it or `PUT /rest/private/push-worker/deny` to cut off access. Expect HTTP 204
+on success, 403 for insufficient privileges and 503 if the switch cannot be
+updated. Each authenticated worker request reads the shared database row.
+The change applies to the next request, including an already-issued token,
+and persists across restarts. It does not cancel sends already in progress.
+
+Use JSON with `messageType` equal to `broadcast`, exactly one string in
+`deviceNumbers`, and a string `payload` encoding a JSON object. Omit `groups`
+and `broadcast`. The payload must contain exactly one approved `pkg` with
+exact spelling and case. Optional `action` must equal
+`com.nclusion.launcher.action.APP_PUSH`. Optional `extra` must be an object
+with only strings, finite numbers and booleans. Other payload fields pass
+through. HTTP 200 with status `OK` means submitted. Confirm receipt separately.
+
+| Worker result | HTTP status |
+| --- | --- |
+| Missing configuration, invalid token, unavailable signing key | 401 |
+| Wrong operation, disabled or unreadable switch, denied IP | 403 |
+| Invalid JSON or targets, unknown device or another customer's device | 400 |
+| Device lookup or send failure | 500 |
+
+The existing path-parameter filter returns 400 before authentication. The
+worker verifier accepts RS256, either Google issuer spelling, and a lifetime
+of at most one hour. Expiration is strict. Issued-at and optional not-before
+times allow 60 seconds of clock skew. Signing keys come from Google's HTTPS
+JWKS endpoint. Cache lifetime follows max-age less Age, capped at one day.
+An unknown key or expired cache can trigger one refresh per minute per
+instance. Fetch failure never extends a key's lifetime.
+
+Native HMDM tokens and ordinary sessions retain their own authorization.
+The server reserves non-native JWT-shaped bearer input for worker verification,
+including malformed compact tokens. Ambiguous credentials are rejected.
+An empty or opaque non-JWT bearer value retains the existing session behavior.
+Use `PushWorkerFilter.isAuthenticatedWorker()` on the request thread to
+identify the authenticated origin before dispatch. JSON fields cannot set it.
+
 ## Push API logging
 
 `POST /rest/private/push` accepts an optional top-level JSON string named
@@ -83,9 +140,10 @@ Tests check the separate audit logger for the three send routes. Ordinary
 administrative updates that trigger notifications still have their own audit
 records, which can contain the operator login and request body. Changing that
 audit policy requires a separate decision. Shared authentication and session
-checks run before dispatch. A failed session lookup can expose the login and
-IDs in an exception. Container rendering of exceptions and external logging
-configurations are outside the application tests.
+checks run before dispatch. The private push route strips account details
+from session access exceptions before propagation. Other routes retain
+their existing handling. Container rendering of exceptions and external
+logging configurations are outside the application tests.
 
 The dialog tests run in Node, without a live browser. Existing long-poll
 behavior can lose pending messages after an async error or failed requeue.

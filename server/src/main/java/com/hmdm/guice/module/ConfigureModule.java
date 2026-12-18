@@ -26,6 +26,7 @@ import com.google.inject.name.Names;
 import com.hmdm.auth.HmdmAuthInterface;
 import com.hmdm.auth.LocalAuth;
 import com.hmdm.persistence.domain.Application;
+import com.hmdm.push.WorkerPolicy;
 
 import javax.servlet.ServletContext;
 
@@ -102,6 +103,7 @@ public class ConfigureModule extends AbstractModule {
     }
 
     protected void configure() {
+        bind(WorkerPolicy.class).toInstance(new WorkerPolicy(context::getInitParameter));
         this.bindConstant().annotatedWith(Names.named(filesDirectoryParameter)).to(this.context.getInitParameter(filesDirectoryParameter));
         this.bindConstant().annotatedWith(Names.named(baseUrlParameter)).to(this.context.getInitParameter(baseUrlParameter));
         this.bindConstant().annotatedWith(Names.named(pluginFilesDirectoryParameter)).to(this.context.getInitParameter(pluginFilesDirectoryParameter));
