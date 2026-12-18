@@ -27,7 +27,9 @@ public class LongPollingLoggingTest extends PushLogCapture {
     private String path = LongPollingServlet.BASE_PATH + DEVICE;
     private boolean lookupFails;
     private List<PushMessage> offline = Collections.emptyList();
+    private boolean deferred;
     private boolean disconnected;
+    private int requeueAttempts;
     private boolean requeueFails;
     private final List<PushMessage> requeued = new ArrayList<>();
     private final ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -37,6 +39,7 @@ public class LongPollingLoggingTest extends PushLogCapture {
             return offline;
         }
         @Override public int send(PushMessage message) {
+            requeueAttempts++;
             if (requeueFails) throw new IllegalStateException(CONTENT);
             requeued.add(message);
             return 1;
@@ -47,7 +50,9 @@ public class LongPollingLoggingTest extends PushLogCapture {
         switch (method.getName()) {
             case "hashCode": return 42;
             case "addListener": listener = (AsyncListener) args[0]; break;
-            case "complete": listener.onComplete(new AsyncEvent((AsyncContext) self)); break;
+            case "complete":
+                if (!deferred) listener.onComplete(new AsyncEvent((AsyncContext) self));
+                break;
         }
         return null;
     });
@@ -97,10 +102,6 @@ public class LongPollingLoggingTest extends PushLogCapture {
         assertEquals(ID, requeued.get(0).getCorrelationId());
         expect(Level.ERROR, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=WRITE_FAILED");
         expect(Level.INFO, "outcome=REQUEUED");
-        requeueFails = true;
-        poll(false, null);
-        sender.send(message);
-        expect(Level.ERROR, "errorCode=REQUEUE_FAILED");
     }
 
     @Test
@@ -127,12 +128,56 @@ public class LongPollingLoggingTest extends PushLogCapture {
         assertTrue(body.toString("UTF-8").contains(message.toJsonString()));
         expect(Level.INFO, ID + " stage=LONG_POLL");
         lookupFails = true;
-        poll(false, null);
-        assertEquals(500, status);
+        assertThrows(RuntimeException.class, () -> poll(false, null));
         expect(Level.ERROR, "errorCode=LOOKUP_FAILED");
         path += "%XX";
+        assertThrows(RuntimeException.class, () -> poll(false, null));
+        expect(Level.ERROR, "errorCode=INVALID_PATH");
+    }
+
+    private AsyncEvent pendingBatch() throws Exception {
+        deferred = true;
+        PushMessage first = new PushMessage("synthetic-first", CONTENT, 987654);
+        first.setCorrelationId(ID);
+        offline = java.util.Arrays.asList(first, new PushMessage("synthetic-second", CONTENT, 987654));
         poll(false, null);
-        assertEquals(400, status);
-        expect(Level.WARN, "errorCode=INVALID_PATH");
+        status = 500;
+        return new AsyncEvent(context, new IOException(CONTENT));
+    }
+
+    @Test
+    public void completionStillWritesBothPendingMessagesAfterAnErrorStatus() throws Exception {
+        AsyncEvent event = pendingBatch();
+        listener.onComplete(event);
+        assertEquals(200, status);
+        for (PushMessage message : offline) {
+            assertTrue(body.toString("UTF-8").contains(message.toJsonString()));
+            expect(Level.INFO, message.getCorrelationId() + " stage=LONG_POLL");
+        }
+    }
+
+    @Test
+    public void asyncErrorFollowedByCompletionReportsEachIdWithoutRedelivery() throws Exception {
+        AsyncEvent event = pendingBatch();
+        listener.onError(event);
+        listener.onComplete(event);
+        for (PushMessage message : offline) {
+            expect(Level.ERROR, message.getCorrelationId() + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=ASYNC_FAILED");
+        }
+        assertTrue(body.toString("UTF-8").contains("\"data\":[]"));
+        assertEquals(0, requeueAttempts);
+    }
+
+    @Test
+    public void firstRequeueFailurePropagatesAfterBothWriteFailuresAreRecorded() throws Exception {
+        AsyncEvent event = pendingBatch();
+        disconnected = requeueFails = true;
+        RuntimeException failure = assertThrows(RuntimeException.class, () -> listener.onComplete(event));
+        assertNull(failure.getCause());
+        assertEquals(1, requeueAttempts);
+        for (PushMessage message : offline) {
+            expect(Level.ERROR, message.getCorrelationId() + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=WRITE_FAILED");
+        }
+        expect(Level.ERROR, "errorCode=REQUEUE_FAILED");
     }
 }

@@ -47,7 +47,6 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * <p>A resource to be used for publishing/receiving the notification messages.</p>
@@ -97,20 +96,14 @@ public class LongPollingServlet extends HttpServlet {
     @Override
     protected void doGet(final HttpServletRequest req, final HttpServletResponse resp) throws ServletException, IOException {
         String path;
+        String deviceNumber;
         try {
             path = URLDecoder.decode(req.getRequestURI(), "UTF8");
-        } catch (IllegalArgumentException invalidEncoding) {
-            PushLog.skipped(null, Stage.LONG_POLL, null, Code.INVALID_PATH);
-            resp.sendError(400);
-            return;
+            int index = path.indexOf(BASE_PATH, 0) + BASE_PATH.length();
+            deviceNumber = path.substring(index);
+        } catch (RuntimeException e) {
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.INVALID_PATH);
         }
-        int index = path.indexOf(BASE_PATH);
-        if (index < 0) {
-            PushLog.skipped(null, Stage.LONG_POLL, null, Code.INVALID_PATH);
-            resp.sendError(400);
-            return;
-        }
-        String deviceNumber = path.substring(index + BASE_PATH.length());
 
         if (!publicIPFilter.match(req)) {
             PushLog.skipped(null, Stage.LONG_POLL, null, Code.FORBIDDEN);
@@ -133,8 +126,6 @@ public class LongPollingServlet extends HttpServlet {
                 }
             } catch (Exception e) {
                 PushLog.failed(null, Stage.LONG_POLL, null, Code.INVALID_SIGNATURE);
-                resp.sendError(403);
-                return;
             }
         }
 
@@ -142,9 +133,7 @@ public class LongPollingServlet extends HttpServlet {
         try {
             device = unsecureDAO.getDeviceByNumber(deviceNumber);
         } catch (Exception e) {
-            PushLog.failed(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
-            resp.sendError(500);
-            return;
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
         }
         if (device == null) {
             PushLog.skipped(null, Stage.LONG_POLL, null, Code.DEVICE_NOT_FOUND);
@@ -166,33 +155,41 @@ public class LongPollingServlet extends HttpServlet {
             @Override
             public void onComplete(AsyncEvent event) throws IOException {
                 List<PushMessage> messages = pushSenderPolling.getPendingMessages(event.getAsyncContext());
-                try {
-                    if (resp.getStatus() >= 400) {
-                        return;
+                StringBuilder sb = new StringBuilder();
+                sb.append("{\"status\":\"OK\",\"message\":null,\"data\":[");
+                boolean firstEntry = true;
+                for (PushMessage m : messages) {
+                    if (firstEntry) {
+                        firstEntry = false;
+                    } else {
+                        sb.append(",");
                     }
-                    String body = messages.stream().map(PushMessage::toJsonString)
-                            .collect(Collectors.joining(",", "{\"status\":\"OK\",\"message\":null,\"data\":[", "]}"));
+                    sb.append(m.toJsonString());
+                }
+                sb.append("]}");
+                try {
                     resp.setStatus(200);
                     resp.setContentType("application/json");
-                    resp.getOutputStream().write(body.getBytes("UTF-8"));
+                    resp.getOutputStream().write(sb.toString().getBytes("UTF-8"));
                     resp.getOutputStream().flush();
                     for (PushMessage message : messages) {
                         PushLog.info(message.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.WRITTEN);
                     }
                 } catch (Exception e) {
                     for (PushMessage message : messages) {
-                        String id = message.getCorrelationId();
-                        PushLog.failed(id, Stage.LONG_POLL, 1, Code.WRITE_FAILED);
+                        PushLog.failed(message.getCorrelationId(), Stage.LONG_POLL, 1, Code.WRITE_FAILED);
+                    }
+                    // Put pending messages back to the database
+                    for (PushMessage m : messages) {
                         try {
-                            notificationDAO.send(message);
-                            PushLog.info(id, Stage.LONG_POLL, 1, Outcome.REQUEUED);
-                        } catch (Exception requeueFailure) {
-                            PushLog.failed(id, Stage.LONG_POLL, 1, Code.REQUEUE_FAILED);
+                            notificationDAO.send(m);
+                            PushLog.info(m.getCorrelationId(), Stage.LONG_POLL, 1, Outcome.REQUEUED);
+                        } catch (RuntimeException requeueFailure) {
+                            throw PushLog.failure(m.getCorrelationId(), Stage.LONG_POLL, 1, Code.REQUEUE_FAILED);
                         }
                     }
-                } finally {
-                    pushSenderPolling.unregister(event.getAsyncContext());
                 }
+                pushSenderPolling.unregister(event.getAsyncContext());
             }
 
             @Override
@@ -218,16 +215,15 @@ public class LongPollingServlet extends HttpServlet {
         });
 
         pushSenderPolling.register(device.getId(), asyncContext);
+        List<PushMessage> offlineMessages;
         try {
-            List<PushMessage> offlineMessages = notificationDAO.getPendingMessagesForDelivery(device.getId());
-            if (!offlineMessages.isEmpty()) {
-                pushSenderPolling.sendPending(device.getId(), offlineMessages);
-            }
-        } catch (Exception e) {
-            PushLog.failed(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
-            pushSenderPolling.unregister(asyncContext);
-            resp.setStatus(500);
-            asyncContext.complete();
+            offlineMessages = notificationDAO.getPendingMessagesForDelivery(device.getId());
+        } catch (RuntimeException e) {
+            throw PushLog.failure(null, Stage.LONG_POLL, null, Code.LOOKUP_FAILED);
+        }
+        if (offlineMessages.size() > 0) {
+            // This function completes the inquiry
+            pushSenderPolling.sendPending(device.getId(), offlineMessages);
         }
     }
 }
