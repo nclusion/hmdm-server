@@ -146,4 +146,32 @@ public class AdminPushLoggingTest extends PushLogCapture {
         assertTrue(sent.isEmpty());
         expect(Level.ERROR, "errorCode=SCHEDULE_FAILED");
     }
+
+    @Test
+    public void throwingGroupLookupKeepsTheTaskIdAndStopsThePass() {
+        PluginPushSchedule group = new PluginPushSchedule();
+        group.setScope("group");
+        group.setCustomerId(123456);
+        group.setGroupId(987654);
+        PluginPushSchedule next = new PluginPushSchedule();
+        next.setScope("device");
+        PushScheduleDAO schedules = new PushScheduleDAO(null) {
+            @Override public List<PluginPushSchedule> findMatchingTime() {
+                return java.util.Arrays.asList(group, next);
+            }
+        };
+        Devices lookup = new Devices() {
+            @Override public List<Device> getAllGroupDevices(int groupId, int customerId) {
+                throw new IllegalStateException(CONTENT);
+            }
+        };
+        PushScheduleTaskModule scheduler = new PushScheduleTaskModule(history, lookup, schedules, service, null);
+        scheduler.sendScheduledMessages();
+        assertTrue(sent.isEmpty());
+        expect(Level.ERROR, "stage=SCHEDULE transport=INTERNAL outcome=FAILED errorCode=SCHEDULE_FAILED");
+        PushLog.Failure failure = assertThrows(PushLog.Failure.class, () -> scheduler.sendScheduledMessage(group));
+        assertNull(failure.getCause());
+        assertTrue(failure.getMessage().startsWith("correlationId="));
+        expect(Level.ERROR, failure.getMessage());
+    }
 }

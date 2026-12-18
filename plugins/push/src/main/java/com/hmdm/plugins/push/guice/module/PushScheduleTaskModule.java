@@ -107,12 +107,22 @@ public class PushScheduleTaskModule implements PluginTaskModule {
             List<PluginPushSchedule> taskList = pushScheduleDAO.findMatchingTime();
             taskList.forEach(task -> sendScheduledMessage(task));
         } catch (Exception e) {
-            PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
+            if (!(e instanceof PushLog.Failure)) {
+                PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
+            }
         }
     }
 
     public void sendScheduledMessage(PluginPushSchedule task) {
         String id = PushLog.correlationId(null);
+        try {
+            sendScheduledMessage(task, id);
+        } catch (Exception e) {
+            throw PushLog.failure(id, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
+        }
+    }
+
+    private void sendScheduledMessage(PluginPushSchedule task, String id) {
         List<PluginPushMessage> messages = new LinkedList<>();
         List<Device> devices = new LinkedList<>();
 
