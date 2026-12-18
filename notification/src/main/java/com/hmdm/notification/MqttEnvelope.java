@@ -6,11 +6,24 @@ public class MqttEnvelope {
     private String address;
     private MqttMessage message;
 
-    public MqttEnvelope() {}
+    private final String correlationId;
+
+    public MqttEnvelope() {
+        this(null, null, null);
+    }
 
     public MqttEnvelope(String address, MqttMessage message) {
+        this(address, message, null);
+    }
+
+    public MqttEnvelope(String address, MqttMessage message, String correlationId) {
         this.address = address;
         this.message = message;
+        this.correlationId = PushLog.correlationId(correlationId);
+    }
+
+    public String getCorrelationId() {
+        return correlationId;
     }
 
     public MqttMessage getMessage() {

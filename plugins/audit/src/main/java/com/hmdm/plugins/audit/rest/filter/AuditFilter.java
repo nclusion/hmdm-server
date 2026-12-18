@@ -145,7 +145,7 @@ public class AuditFilter implements Filter {
                 chain.doFilter(request, response);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("stage=REQUEST transport=HTTP outcome=FAILED errorCode=REQUEST_FAILED");
         } finally {
             if (needAudit && resourceAuditor != null) {
                 AuditLogRecord logRecord = resourceAuditor.getAuditLogRecord();

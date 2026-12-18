@@ -33,8 +33,6 @@ import com.hmdm.plugins.push.rest.json.PushScheduleFilter;
 import com.hmdm.security.SecurityContext;
 import org.apache.ibatis.annotations.Param;
 import org.mybatis.guice.transactional.Transactional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -48,8 +46,6 @@ import java.util.List;
  */
 @Singleton
 public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
-
-    private static final Logger logger = LoggerFactory.getLogger(PushScheduleDAO.class);
 
     /**
      * <p>An interface to persistence layer.</p>
@@ -143,11 +139,11 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
     public List<PluginPushSchedule> findMatchingTime() {
         Calendar c = Calendar.getInstance();
         return pushScheduleMapper.findMatchingTime(
-                parseScheduleMask("" + c.get(Calendar.MINUTE), 60, false, "minute"),
-                parseScheduleMask("" + c.get(Calendar.HOUR_OF_DAY), 24, false, "hour"),
-                parseScheduleMask("" + c.get(Calendar.DAY_OF_MONTH), 31, true, "day"),
-                parseScheduleMask("" + c.get(Calendar.DAY_OF_WEEK), 7, true, "weekday"),
-                parseScheduleMask("" + c.get(Calendar.MONTH), 12, true, "month")
+                parseScheduleMask("" + c.get(Calendar.MINUTE), 60, false),
+                parseScheduleMask("" + c.get(Calendar.HOUR_OF_DAY), 24, false),
+                parseScheduleMask("" + c.get(Calendar.DAY_OF_MONTH), 31, true),
+                parseScheduleMask("" + c.get(Calendar.DAY_OF_WEEK), 7, true),
+                parseScheduleMask("" + c.get(Calendar.MONTH), 12, true)
         );
     }
 
@@ -167,31 +163,31 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
     }
 
     private static boolean prepareAllMasks(PluginPushSchedule message) {
-        String minBit = parseScheduleMask(message.getMin(), 60, false, "minute");
+        String minBit = parseScheduleMask(message.getMin(), 60, false);
         if (minBit == null) {
             return false;
         }
         message.setMinBit(minBit);
 
-        String hourBit = parseScheduleMask(message.getHour(), 24, false, "hour");
+        String hourBit = parseScheduleMask(message.getHour(), 24, false);
         if (hourBit == null) {
             return false;
         }
         message.setHourBit(hourBit);
 
-        String dayBit = parseScheduleMask(message.getDay(), 31, true, "day");
+        String dayBit = parseScheduleMask(message.getDay(), 31, true);
         if (dayBit == null) {
             return false;
         }
         message.setDayBit(dayBit);
 
-        String weekdayBit = parseScheduleMask(message.getWeekday(), 7, true, "weekday");
+        String weekdayBit = parseScheduleMask(message.getWeekday(), 7, true);
         if (weekdayBit == null) {
             return false;
         }
         message.setWeekdayBit(weekdayBit);
 
-        String monthBit = parseScheduleMask(message.getMonth(), 12, true, "month");
+        String monthBit = parseScheduleMask(message.getMonth(), 12, true);
         if (monthBit == null) {
             return false;
         }
@@ -200,7 +196,7 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
         return true;
     }
 
-    private static String parseScheduleMask(String rawMask, int length, boolean startFromOne, String scope) {
+    private static String parseScheduleMask(String rawMask, int length, boolean startFromOne) {
         String mask = rawMask.replaceAll("\\s+","");
         StringBuilder res = new StringBuilder(length);
         if (mask.equals("*")) {
@@ -213,11 +209,9 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
             try {
                  n = Integer.parseInt(ns);
             } catch (NumberFormatException e) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             if (n < 1) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             for (int i = 0; i < length; i++) {
@@ -228,14 +222,12 @@ public class PushScheduleDAO extends AbstractDAO<PluginPushSchedule> {
             try {
                 n = Integer.parseInt(mask);
             } catch (NumberFormatException e) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             if (startFromOne) {
                 n--;
             }
             if (n < 0 || n >= length) {
-                logger.error("Failed to parse schedule mask for " + scope + ": " + mask);
                 return null;
             }
             for (int i = 0; i < length; i++) {

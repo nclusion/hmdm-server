@@ -43,6 +43,13 @@
     </repositories>
 
     <dependencies>
+        <!-- Exercise the notification servlet's async callbacks with the same API as its module. -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <version>3.0.1</version>
+            <scope>test</scope>
+        </dependency>
 
         <dependency>
             <groupId>com.github.kenglxn.qrgen</groupId>

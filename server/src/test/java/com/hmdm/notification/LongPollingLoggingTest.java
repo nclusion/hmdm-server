@@ -1,0 +1,138 @@
+package com.hmdm.notification;
+
+import com.hmdm.notification.persistence.NotificationDAO;
+import com.hmdm.notification.persistence.domain.PushMessage;
+import com.hmdm.notification.rest.LongPollingServlet;
+import com.hmdm.rest.filter.PublicIPFilter;
+import org.apache.log4j.Level;
+import org.junit.Test;
+
+import javax.servlet.AsyncContext;
+import javax.servlet.AsyncEvent;
+import javax.servlet.AsyncListener;
+import javax.servlet.ServletOutputStream;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public class LongPollingLoggingTest extends PushLogCapture {
+    private AsyncListener listener;
+    private int status;
+    private String path = LongPollingServlet.BASE_PATH + DEVICE;
+    private boolean lookupFails;
+    private List<PushMessage> offline = Collections.emptyList();
+    private boolean disconnected;
+    private boolean requeueFails;
+    private final List<PushMessage> requeued = new ArrayList<>();
+    private final ByteArrayOutputStream body = new ByteArrayOutputStream();
+    private final NotificationDAO queue = new NotificationDAO(null) {
+        @Override public List<PushMessage> getPendingMessagesForDelivery(int id) {
+            if (lookupFails) throw new IllegalStateException(CONTENT);
+            return offline;
+        }
+        @Override public int send(PushMessage message) {
+            if (requeueFails) throw new IllegalStateException(CONTENT);
+            requeued.add(message);
+            return 1;
+        }
+    };
+    private final PushSenderPolling sender = new PushSenderPolling(queue);
+    private final AsyncContext context = proxy(AsyncContext.class, (self, method, args) -> {
+        switch (method.getName()) {
+            case "hashCode": return 42;
+            case "addListener": listener = (AsyncListener) args[0]; break;
+            case "complete": listener.onComplete(new AsyncEvent((AsyncContext) self)); break;
+        }
+        return null;
+    });
+
+    private void poll(boolean secure, String signature) throws Exception {
+        LongPollingServlet servlet = new LongPollingServlet(new Devices(), queue, sender,
+                new PublicIPFilter(), 5, secure, "synthetic-credential");
+        HttpServletRequest request = proxy(HttpServletRequest.class, (self, method, args) -> {
+            switch (method.getName()) {
+                case "getMethod": return "GET";
+                case "getRequestURI": return path;
+                case "getHeader": return signature;
+                case "startAsync": return context;
+                default: return null;
+            }
+        });
+        HttpServletResponse response = proxy(HttpServletResponse.class, (self, method, args) -> {
+            switch (method.getName()) {
+                case "sendError":
+                case "setStatus": status = (int) args[0]; break;
+                case "getStatus": return status;
+                case "getOutputStream": return new ServletOutputStream() {
+                    @Override public void write(int b) throws IOException {
+                        if (disconnected) throw new IOException(CONTENT);
+                        body.write(b);
+                    }
+                };
+            }
+            return null;
+        });
+        servlet.service(request, response);
+    }
+
+    @Test
+    public void liveDeliveryAndWriteFailuresKeepTheOriginalCorrelation() throws Exception {
+        PushMessage message = new PushMessage("synthetic-type", CONTENT, 987654);
+        message.setCorrelationId(ID);
+        poll(false, null);
+        sender.send(message);
+        assertEquals(200, status);
+        assertTrue(body.toString("UTF-8").contains(message.toJsonString()));
+        assertFalse(body.toString("UTF-8").contains(ID));
+        expect(Level.INFO, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=WRITTEN");
+        disconnected = true;
+        poll(false, null);
+        sender.send(message);
+        assertEquals(ID, requeued.get(0).getCorrelationId());
+        expect(Level.ERROR, ID + " stage=LONG_POLL transport=LONG_POLLING targetCount=1 outcome=FAILED errorCode=WRITE_FAILED");
+        expect(Level.INFO, "outcome=REQUEUED");
+        requeueFails = true;
+        poll(false, null);
+        sender.send(message);
+        expect(Level.ERROR, "errorCode=REQUEUE_FAILED");
+    }
+
+    @Test
+    public void rejectsSignaturesAndHandlesAsyncErrorsWithoutRequestDetails() throws Exception {
+        poll(true, "synthetic-token");
+        assertEquals(403, status);
+        expect(Level.WARN, "errorCode=INVALID_SIGNATURE");
+        poll(true, null);
+        expect(Level.WARN, "errorCode=MISSING_SIGNATURE");
+        poll(false, null);
+        AsyncEvent event = new AsyncEvent(context, new IOException(CONTENT));
+        listener.onStartAsync(event);
+        listener.onTimeout(event);
+        listener.onError(event);
+        expect(Level.ERROR, "errorCode=ASYNC_FAILED");
+    }
+
+    @Test
+    public void offlineCompletionAndFailedLookupsKeepPathsOutOfErrors() throws Exception {
+        PushMessage message = new PushMessage("synthetic-type", CONTENT, 987654);
+        message.setCorrelationId(ID);
+        offline = Collections.singletonList(message);
+        poll(false, null);
+        assertTrue(body.toString("UTF-8").contains(message.toJsonString()));
+        expect(Level.INFO, ID + " stage=LONG_POLL");
+        lookupFails = true;
+        poll(false, null);
+        assertEquals(500, status);
+        expect(Level.ERROR, "errorCode=LOOKUP_FAILED");
+        path += "%XX";
+        poll(false, null);
+        assertEquals(400, status);
+        expect(Level.WARN, "errorCode=INVALID_PATH");
+    }
+}

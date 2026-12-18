@@ -59,4 +59,13 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="notification-push-correlation-id" author="nclusion" context="common">
+        <sql>
+            ALTER TABLE pushMessages ADD COLUMN correlationId VARCHAR(36);
+        </sql>
+        <rollback>
+            ALTER TABLE pushMessages DROP COLUMN correlationId;
+        </rollback>
+    </changeSet>
+
 </databaseChangeLog>

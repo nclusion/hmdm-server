@@ -126,12 +126,6 @@ public class PluginPushMessage implements CustomerData, Serializable {
 
     @Override
     public String toString() {
-        return "PluginPushMessage{" +
-                "id=" + id +
-                ", deviceId=" + deviceId +
-                ", ts=" + ts +
-                ", messageType=" + messageType +
-                ", payload=" + payload +
-                '}';
+        return "PluginPushMessage";
     }
 }

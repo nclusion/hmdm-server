@@ -21,6 +21,10 @@
 
 package com.hmdm.plugins.push.rest;
 
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushService;
 import com.hmdm.notification.persistence.domain.PushMessage;
 import com.hmdm.persistence.DeviceDAO;
@@ -43,8 +47,6 @@ import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.ApiParam;
 import io.swagger.annotations.Authorization;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -64,7 +66,6 @@ import java.util.List;
 @Api(tags = {"Push messaging plugin"})
 public class PushResource {
 
-    private static final Logger logger = LoggerFactory.getLogger(PushResource.class);
 
     /**
      * <p>An interface to push message records persistence.</p>
@@ -141,8 +142,7 @@ public class PushResource {
 
             return Response.OK(new PaginatedData<>(records, count));
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Failed to search the push message records due to unexpected error. Filter: {}", filter, e);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }
@@ -158,12 +158,12 @@ public class PushResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response sendMessage(PushSendRequest sendRequest) {
+        String id = PushLog.correlationId(null);
         try {
             final boolean canSendMessages = SecurityContext.get().hasPermission("plugin_push_send");
 
             if (!canSendMessages) {
-                logger.error("Unauthorized attempt to send a Push message",
-                        SecurityException.onCustomerDataAccessViolation(0, "push"));
+                PushLog.failed(id, Stage.ADMIN, null, Code.FORBIDDEN);
                 return Response.PERMISSION_DENIED();
             }
 
@@ -176,14 +176,14 @@ public class PushResource {
                     Device device = deviceDAO.getDeviceByNumber(sendRequest.getDeviceNumber());
                     if (device == null) {
                         String error = "Attempt to send Push message to wrong device number " + sendRequest.getDeviceNumber();
-                        logger.error(error);
+                        PushLog.failed(id, Stage.ADMIN, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     message.setDeviceId(device.getId());
                     messages.add(message);
                 } else {
                     String error = "Empty device number while trying to send a Push message!";
-                    logger.error(error);
+                    PushLog.failed(id, Stage.ADMIN, null, Code.INVALID_TARGET);
                     return Response.ERROR(error);
                 }
             } else {
@@ -194,7 +194,7 @@ public class PushResource {
                 if (sendRequest.getScope().equals("group")) {
                     if (sendRequest.getGroupId() == null || sendRequest.getGroupId() == 0) {
                         String error = "Empty group id while trying to send a Push message to group!";
-                        logger.error(error);
+                        PushLog.failed(id, Stage.ADMIN, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     dsr.setGroupId(sendRequest.getGroupId());
@@ -202,7 +202,7 @@ public class PushResource {
                 else if (sendRequest.getScope().equals("configuration")) {
                     if (sendRequest.getConfigurationId() == null || sendRequest.getConfigurationId() == 0) {
                         String error = "Empty configuration id while trying to send a Push message to configuration!";
-                        logger.error(error);
+                        PushLog.failed(id, Stage.ADMIN, null, Code.INVALID_TARGET);
                         return Response.ERROR(error);
                     }
                     dsr.setConfigurationId(sendRequest.getConfigurationId());
@@ -217,41 +217,40 @@ public class PushResource {
                 }
             }
 
+            if (messages.isEmpty()) {
+                PushLog.skipped(id, Stage.ADMIN, 0, Code.NO_TARGETS);
+            }
             for (PluginPushMessage message : messages) {
                 message.setMessageType(sendRequest.getMessageType());
                 if (sendRequest.getPayload() != null && !sendRequest.getPayload().trim().equals("")) {
                     message.setPayload(sendRequest.getPayload());
                 }
                 message.setTs(System.currentTimeMillis());
-                sendSingleMessage(message);
+                sendSingleMessage(message, id);
             }
 
             return Response.OK();
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Unexpected error when sending a Push message", e);
+            PushLog.failed(id, Stage.ADMIN, null, Code.SEND_FAILED);
             return Response.ERROR();
         }
     }
 
-    private boolean sendSingleMessage(PluginPushMessage message) {
-         try {
-             this.pushDAO.insertMessage(message);
+    private void sendSingleMessage(PluginPushMessage message, String id) {
+        try {
+            this.pushDAO.insertMessage(message);
 
-             PushMessage pushMessage = new PushMessage();
-             pushMessage.setDeviceId(message.getDeviceId());
-             pushMessage.setMessageType(message.getMessageType());
-             pushMessage.setPayload(message.getPayload());
+            PushMessage pushMessage = new PushMessage();
+            pushMessage.setCorrelationId(id);
+            pushMessage.setDeviceId(message.getDeviceId());
+            pushMessage.setMessageType(message.getMessageType());
+            pushMessage.setPayload(message.getPayload());
 
-             this.pushService.send(pushMessage);
-
-             return true;
-
-         } catch (Exception e) {
-             e.printStackTrace();
-             logger.error("Unexpected error when sending a Push message to " + message.getDeviceId(), e);
-             return false;
-         }
+            this.pushService.send(pushMessage);
+            PushLog.info(id, Stage.ADMIN, 1, Outcome.SUBMITTED);
+        } catch (Exception e) {
+            PushLog.failed(id, Stage.ADMIN, 1, Code.SEND_FAILED);
+        }
     }
 
     // =================================================================================================================
@@ -266,13 +265,17 @@ public class PushResource {
         final boolean canSendMessages = SecurityContext.get().hasPermission("plugin_push_delete");
 
         if (!(canSendMessages)) {
-            logger.error("Unauthorized attempt to delete Push message",
-                    SecurityException.onCustomerDataAccessViolation(id, "push"));
+            PushLog.failed(null, Stage.HISTORY, null, Code.FORBIDDEN);
             return Response.PERMISSION_DENIED();
         }
 
-        this.pushDAO.deleteMessage(id);
-        return Response.OK();
+        try {
+            this.pushDAO.deleteMessage(id);
+            return Response.OK();
+        } catch (Exception e) {
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
+            return Response.INTERNAL_ERROR();
+        }
     }
 
 
@@ -290,8 +293,7 @@ public class PushResource {
             final boolean canPurgeMessages = SecurityContext.get().hasPermission("plugin_push_delete");
 
             if (!canPurgeMessages) {
-                logger.error("Unauthorized attempt to purge old Push messages",
-                        SecurityException.onCustomerDataAccessViolation(0, "push"));
+                PushLog.failed(null, Stage.HISTORY, null, Code.FORBIDDEN);
                 return Response.PERMISSION_DENIED();
             }
 
@@ -299,8 +301,7 @@ public class PushResource {
 
             return Response.OK();
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Unexpected error when purging old Push messages", e);
+            PushLog.failed(null, Stage.HISTORY, null, Code.HISTORY_FAILED);
             return Response.ERROR();
         }
     }
@@ -330,8 +331,7 @@ public class PushResource {
 
             return Response.OK(new PaginatedData<>(records, count));
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Failed to search the scheduled task records due to unexpected error. Filter: {}", filter, e);
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }
@@ -348,8 +348,7 @@ public class PushResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response saveTask(PluginPushSchedule task) {
         if (!SecurityContext.get().hasPermission("plugin_push_delete")) {
-            logger.error("Unauthorized attempt to save scheduled task by user " +
-                    SecurityContext.get().getCurrentUserName());
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.FORBIDDEN);
             return Response.PERMISSION_DENIED();
         }
         try {
@@ -357,7 +356,7 @@ public class PushResource {
                 // Autocomplete returns device number
                 Device dbDevice = deviceDAO.getDeviceByNumber(task.getDeviceNumber());
                 if (dbDevice == null) {
-                    logger.error("Invalid device number in the scheduled task! " + task.getDeviceNumber());
+                    PushLog.failed(null, Stage.SCHEDULE, null, Code.INVALID_TARGET);
                     return Response.INTERNAL_ERROR();
                 }
                 task.setDeviceId(dbDevice.getId());
@@ -370,8 +369,7 @@ public class PushResource {
 
             return Response.OK();
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Failed to create or update device log plugin settings rule", e);
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }
@@ -386,19 +384,17 @@ public class PushResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response removeTask(@PathParam("id") @ApiParam("Task ID") Integer id) {
         if (!SecurityContext.get().hasPermission("plugin_push_delete")) {
-            logger.error("Unauthorized attempt to delete a scheduled task by user " +
-                    SecurityContext.get().getCurrentUserName());
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.FORBIDDEN);
             return Response.PERMISSION_DENIED();
         }
         try {
             this.pushScheduleDAO.delete(id);
             return Response.OK();
         } catch (SecurityException e) {
-            logger.error("Prohibited to delete a scheduled task #{} by current user", id, e);
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.FORBIDDEN);
             return Response.PERMISSION_DENIED();
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Failed to delete a scheduled task #{} due to unexpected error", id, e);
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
             return Response.INTERNAL_ERROR();
         }
     }

@@ -22,22 +22,20 @@
 package com.hmdm.plugins.push.guice.module;
 
 import com.google.inject.Inject;
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushService;
 import com.hmdm.notification.persistence.domain.PushMessage;
-import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.UnsecureDAO;
 import com.hmdm.persistence.domain.Device;
-import com.hmdm.persistence.domain.DeviceSearchRequest;
 import com.hmdm.plugin.PluginTaskModule;
 import com.hmdm.plugins.push.persistence.PushDAO;
 import com.hmdm.plugins.push.persistence.PushScheduleDAO;
 import com.hmdm.plugins.push.persistence.domain.PluginPushMessage;
 import com.hmdm.plugins.push.persistence.domain.PluginPushSchedule;
-import com.hmdm.rest.json.Response;
-import com.hmdm.security.SecurityContext;
 import com.hmdm.util.BackgroundTaskRunnerService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.LinkedList;
 import java.util.List;
@@ -50,7 +48,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class PushScheduleTaskModule implements PluginTaskModule {
 
-    private static final Logger logger = LoggerFactory.getLogger(PushScheduleTaskModule.class);
 
     /**
      * <p>An interface to push message records persistence.</p>
@@ -109,19 +106,24 @@ public class PushScheduleTaskModule implements PluginTaskModule {
     public void sendScheduledMessages() {
         try {
             List<PluginPushSchedule> taskList = pushScheduleDAO.findMatchingTime();
-            taskList.forEach(task -> sendScheduledMessage(task));
+            taskList.forEach(this::sendScheduledMessage);
         } catch (Exception e) {
-            e.printStackTrace();
+            PushLog.failed(null, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
         }
     }
 
     public void sendScheduledMessage(PluginPushSchedule task) {
+        String id = PushLog.correlationId(null);
+        try {
+            sendScheduledMessage(task, id);
+        } catch (Exception e) {
+            PushLog.failed(id, Stage.SCHEDULE, null, Code.SCHEDULE_FAILED);
+        }
+    }
+
+    private void sendScheduledMessage(PluginPushSchedule task, String id) {
         List<PluginPushMessage> messages = new LinkedList<>();
         List<Device> devices = new LinkedList<>();
-        logger.info("Processing scheduled message: type " + task.getMessageType() +
-                ", customer " + task.getCustomerId() +
-                ", scope " + task.getScope() + ", device " + task.getDeviceId() +
-                ", group " + task.getGroupId() + ", config " + task.getConfigurationId());
 
         if (task.getScope().equals("device")) {
             PluginPushMessage message = new PluginPushMessage();
@@ -141,6 +143,9 @@ public class PushScheduleTaskModule implements PluginTaskModule {
             messages.add(message);
         }
 
+        if (messages.isEmpty()) {
+            PushLog.skipped(id, Stage.SCHEDULE, 0, Code.NO_TARGETS);
+        }
         for (PluginPushMessage message : messages) {
             message.setCustomerId(task.getCustomerId());
             message.setMessageType(task.getMessageType());
@@ -148,29 +153,27 @@ public class PushScheduleTaskModule implements PluginTaskModule {
                 message.setPayload(task.getPayload());
             }
             message.setTs(System.currentTimeMillis());
-            sendSingleMessage(message);
+            sendSingleMessage(message, id);
         }
 
     }
 
-    private boolean sendSingleMessage(PluginPushMessage message) {
-        logger.info("Sending Push message " + message.getMessageType() + " to device " + message.getDeviceId());
+    private void sendSingleMessage(PluginPushMessage message, String id) {
         try {
             this.pushDAO.insertRawMessage(message);
 
             PushMessage pushMessage = new PushMessage();
+            pushMessage.setCorrelationId(id);
             pushMessage.setDeviceId(message.getDeviceId());
             pushMessage.setMessageType(message.getMessageType());
             pushMessage.setPayload(message.getPayload());
 
             this.pushService.send(pushMessage);
 
-            return true;
+            PushLog.info(id, Stage.SCHEDULE, 1, Outcome.SUBMITTED);
 
         } catch (Exception e) {
-            e.printStackTrace();
-            logger.error("Unexpected error when sending a Push message to " + message.getDeviceId(), e);
-            return false;
+            PushLog.failed(id, Stage.SCHEDULE, 1, Code.SEND_FAILED);
         }
     }
 }

@@ -130,12 +130,6 @@ public class Message implements CustomerData, Serializable {
 
     @Override
     public String toString() {
-        return "Message{" +
-                "id=" + id +
-                ", deviceId=" + deviceId +
-                ", ts=" + ts +
-                ", message=" + message +
-                ", status=" + status +
-                '}';
+        return "Message";
     }
 }

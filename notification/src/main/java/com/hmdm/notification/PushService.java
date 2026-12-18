@@ -4,7 +4,6 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.hmdm.notification.persistence.domain.PushMessage;
-import com.hmdm.notification.persistence.mapper.NotificationMapper;
 import com.hmdm.persistence.ConfigurationDAO;
 import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.Configuration;
@@ -33,7 +32,13 @@ public class PushService {
     // Use both ways to send a message, because the decision how to receive messages is done on the device (configuration)
     public int send(PushMessage message) {
         pushSenderMqtt.send(message);
-        return pushSenderPolling.send(message);
+        try {
+            return pushSenderPolling.send(message);
+        } catch (RuntimeException e) {
+            PushLog.failed(message.getCorrelationId(), PushLog.Stage.QUEUE, 1, PushLog.Code.SEND_FAILED);
+            // Configuration callers log propagated exceptions. Preserve failure without the SQL or payload.
+            throw new IllegalStateException("Push queue operation failed");
+        }
     }
 
     /**
@@ -47,8 +52,10 @@ public class PushService {
         if (configuration != null) {
             final List<Device> devices
                     = this.deviceDAO.getDeviceIdsByConfigurationId(configurationId);
+            String id = PushLog.correlationId(null);
             devices.forEach(device -> {
                 PushMessage message = new PushMessage();
+                message.setCorrelationId(id);
                 message.setDeviceId(device.getId());
                 message.setMessageType(PushMessage.TYPE_CONFIG_UPDATED);
 

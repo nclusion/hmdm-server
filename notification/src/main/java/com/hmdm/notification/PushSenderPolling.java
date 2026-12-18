@@ -29,8 +29,9 @@ public class PushSenderPolling implements PushSender {
     public int send(PushMessage message) {
         DeviceEntry deviceEntry = deviceIdMap.get(message.getDeviceId());
         if (deviceEntry == null) {
-            // Device is offline,
-            return notificationDAO.send(message);
+            int messageId = notificationDAO.send(message);
+            PushLog.info(message.getCorrelationId(), PushLog.Stage.QUEUE, 1, PushLog.Outcome.QUEUED);
+            return messageId;
         }
         List<PushMessage> pendingMessages = notificationDAO.getPendingMessagesForDelivery(message.getDeviceId());
         synchronized (deviceEntry.messages) {

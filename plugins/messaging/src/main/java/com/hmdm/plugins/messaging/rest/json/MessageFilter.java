@@ -218,18 +218,6 @@ public class MessageFilter implements Serializable {
 
     @Override
     public String toString() {
-        return "MessageFilter{" +
-                "pageSize=" + pageSize +
-                ", pageNum=" + pageNum +
-                ", deviceFilter='" + deviceFilter + '\'' +
-                ", messageFilter='" + messageFilter + '\'' +
-                ", dateFrom=" + dateFrom +
-                ", dateTo=" + dateTo +
-                ", status='" + status + '\'' +
-                ", sortValue='" + sortValue + '\'' +
-                ", customerId=" + customerId +
-                ", userId=" + userId +
-                ", export=" + export +
-                '}';
+        return "MessageFilter";
     }
 }

@@ -2,11 +2,10 @@ package com.hmdm.notification;
 
 import com.google.inject.Inject;
 import com.google.inject.name.Named;
-import org.eclipse.paho.client.mqttv3.MqttClient;
-import org.eclipse.paho.client.mqttv3.MqttException;
-import org.eclipse.paho.client.mqttv3.MqttPersistenceException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
+import org.eclipse.paho.client.mqttv3.IMqttClient;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -15,8 +14,7 @@ public class MqttThrottledSender implements Runnable {
 
     private BlockingQueue<MqttEnvelope> queue = new LinkedBlockingQueue<>();
     private long mqttDelay;
-    private MqttClient mqttClient;
-    private static final Logger log = LoggerFactory.getLogger(MqttThrottledSender.class);
+    private IMqttClient mqttClient;
 
     public MqttThrottledSender() {}
 
@@ -25,41 +23,43 @@ public class MqttThrottledSender implements Runnable {
         this.mqttDelay = mqttDelay;
     }
 
-    public void setClient(MqttClient mqttClient) {
+    public void setClient(IMqttClient mqttClient) {
         this.mqttClient = mqttClient;
     }
 
     public void send(MqttEnvelope msg) {
         try {
             queue.put(msg);
+            PushLog.info(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Outcome.QUEUED);
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Thread.currentThread().interrupt();
+            PushLog.failed(msg.getCorrelationId(), Stage.DELAYED_PUBLISH, 1, Code.INTERRUPTED);
         }
     }
 
     @Override
     public void run() {
-        log.info("Push message sending throttled, delay=" + mqttDelay + "ms");
-        while (true) {
-            try {
-                MqttEnvelope msg = queue.take();
-                if (mqttClient != null) {
-                    mqttClient.publish(msg.getAddress(), msg.getMessage());
-                    log.debug("Sending MQTT message to " + msg.getAddress());
-                } else {
-                    log.error("MQTT client not initialized");
-                }
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                publish(queue.take());
                 Thread.sleep(mqttDelay);
             }
-            catch (InterruptedException e) {
-                e.printStackTrace();
-                return;
-            } catch (MqttPersistenceException e) {
-                e.printStackTrace();
-            } catch (MqttException e) {
-                e.printStackTrace();
-            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
+    }
 
+    private void publish(MqttEnvelope msg) {
+        String id = msg.getCorrelationId();
+        try {
+            if (mqttClient == null || !mqttClient.isConnected()) {
+                PushLog.failed(id, Stage.DELAYED_PUBLISH, 1, Code.UNAVAILABLE);
+                return;
+            }
+            mqttClient.publish(msg.getAddress(), msg.getMessage());
+            PushLog.info(id, Stage.DELAYED_PUBLISH, 1, Outcome.PUBLISHED);
+        } catch (Exception e) {
+            PushLog.failed(id, Stage.DELAYED_PUBLISH, 1, Code.PUBLISH_FAILED);
+        }
     }
 }

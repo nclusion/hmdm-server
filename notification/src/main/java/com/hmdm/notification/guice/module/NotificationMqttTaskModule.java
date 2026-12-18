@@ -2,16 +2,16 @@ package com.hmdm.notification.guice.module;
 
 import com.google.inject.Inject;
 import com.google.inject.name.Named;
+import com.hmdm.notification.PushLog;
+import com.hmdm.notification.PushLog.Code;
+import com.hmdm.notification.PushLog.Outcome;
+import com.hmdm.notification.PushLog.Stage;
 import com.hmdm.notification.PushSender;
 import com.hmdm.util.CryptoUtil;
 import org.apache.activemq.broker.BrokerPlugin;
 import org.apache.activemq.broker.BrokerService;
-import org.apache.activemq.command.ActiveMQDestination;
-import org.apache.activemq.filter.DestinationMap;
 import org.apache.activemq.filter.DestinationMapEntry;
 import org.apache.activemq.security.*;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.LinkedList;
 import java.util.List;
@@ -25,7 +25,6 @@ public class NotificationMqttTaskModule {
     private String hashSecret;
     private BrokerService brokerService;
     private PushSender pushSender;
-    private static final Logger log = LoggerFactory.getLogger(NotificationMqttTaskModule.class);
     public static final String MQTT_USERNAME = "hmdm";
     public static final String MQTT_ADMIN_USERNAME = "admin";
 
@@ -56,11 +55,11 @@ public class NotificationMqttTaskModule {
 
     private boolean initBrokerService() {
         if (serverUri == null || serverUri.equals("")) {
-            log.info("MQTT service not initialized (parameter mqtt.server.uri not set)");
+            PushLog.info(null, Stage.BROKER, null, Outcome.DISABLED);
             return false;
         }
         if (mqttExternal.equals("1") || mqttExternal.toLowerCase().equals("true")) {
-            log.info("MQTT service not started, use external MQTT server " + serverUri);
+            PushLog.info(null, Stage.BROKER, null, Outcome.EXTERNAL);
             return true;
         }
 
@@ -100,7 +99,7 @@ public class NotificationMqttTaskModule {
                 AuthorizationMap authorizationMap = new DefaultAuthorizationMap(entries);
                 authorizationPlugin.setMap(authorizationMap);
             } catch (Exception e) {
-                e.printStackTrace();
+                PushLog.failed(null, Stage.BROKER, null, Code.INVALID_CONFIGURATION);
             }
             brokerService.setPlugins(new BrokerPlugin[]{authPlugin, authorizationPlugin});
         }
@@ -108,10 +107,9 @@ public class NotificationMqttTaskModule {
         try {
             brokerService.addConnector("mqtt://" + serverUri);
             brokerService.start();
-            log.info("MQTT notification service started at " + serverUri);
+            PushLog.info(null, Stage.BROKER, null, Outcome.STARTED);
         } catch (Exception e) {
-            log.error("Failed to create MQTT broker service");
-            e.printStackTrace();
+            PushLog.failed(null, Stage.BROKER, null, Code.CONNECT_FAILED);
             return false;
         }
         return true;
