@@ -91,11 +91,24 @@ worker verifier accepts RS256, either Google issuer spelling, and a lifetime
 of at most one hour. Expiration is strict. Issued-at and optional not-before
 times allow 60 seconds of clock skew. Signing keys come from Google's HTTPS
 JWKS endpoint. Cache lifetime follows max-age less Age, capped at one day.
-Refresh on expiry, even when the previous response had less than a minute
-of freshness left. Concurrent requests share the refresh. While the cache
-is fresh, an unknown key can trigger a fetch at most once per minute per
-instance. After a failed fetch, wait one minute to retry. Never use expired
-keys or extend freshness on failure.
+Normally the cache refreshes immediately at expiry. After a failed fetch
+or timeout, the instance waits one minute before retrying, even if keys
+expire during that minute. Requests can therefore fail for up to a minute
+after the source recovers. A failure never extends a key's freshness.
+While the cache is fresh, an unknown key can trigger a refresh at most
+once per minute per instance.
+
+Each instance runs at most one refresh at a time. Fresh keys remain available
+without waiting. A request that needs the refresh waits up to three seconds
+before returning 401. The fetch has a four-second overall deadline, allowing
+two seconds each for connection and reading while keeping the request wait
+one second shorter. Partial reads do not restart the deadline.
+
+Each refresh starts two daemon threads. `push-key-fetch` exits when the
+source returns or fails. `push-key-deadline` exits on completion or, at the
+deadline, marks the refresh failed, interrupts the fetch and disconnects
+the HTTPS request. Late results are discarded. An interrupted caller stops
+waiting without canceling the shared refresh.
 
 The worker filter recognizes a compact bearer value by three nonempty
 dot-separated parts and a Base64URL header that decodes to a JSON object.
