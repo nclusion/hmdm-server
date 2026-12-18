@@ -98,17 +98,26 @@ after the source recovers. A failure never extends a key's freshness.
 While the cache is fresh, an unknown key can trigger a refresh at most
 once per minute per instance.
 
-Each instance runs at most one refresh at a time. Fresh keys remain available
-without waiting. A request that needs the refresh waits up to three seconds
-before returning 401. The fetch has a four-second overall deadline, allowing
-two seconds each for connection and reading while keeping the request wait
-one second shorter. Partial reads do not restart the deadline.
+Each instance shares one current refresh. Fresh cached keys return immediately.
+Other requests wait up to three seconds or the remaining time to the four-second
+fetch deadline, whichever is shorter. The deadline allows two seconds each
+for connection and reading. At expiry the next lookup or the fetch itself
+records failure at the original deadline and frees the refresh slot. A new
+fetch can start after backoff even if the old thread is still exiting.
+Late results cannot update the cache.
 
-Each refresh starts two daemon threads. `push-key-fetch` exits when the
-source returns or fails. `push-key-deadline` exits on completion or, at the
-deadline, marks the refresh failed, interrupts the fetch and disconnects
-the HTTPS request. Late results are discarded. An interrupted caller stops
-waiting without canceling the shared refresh.
+Each fetch runs on a named `push-key-fetch` daemon. At most two fetch threads
+can run per instance, including abandoned fetches. If both are occupied when
+another refresh is needed, the request immediately fails with 401 and starts
+another minute of backoff. Empty key sets also count as failures.
+
+The fetch thread alone closes its connection. It limits the key response
+to 64 KiB and checks the deadline between body reads. A trickling response
+normally stops within one read timeout (two seconds) after the deadline.
+Stopping the web application disables lookups, releases waiters and interrupts
+both current and abandoned fetches. Up to two daemons may remain until their
+own I/O and cleanup finish. DNS, protocol handling or a blocked close can
+take longer than the read timeout. Shutdown does not wait for them.
 
 The worker filter recognizes a compact bearer value by three nonempty
 dot-separated parts and a Base64URL header that decodes to a JSON object.

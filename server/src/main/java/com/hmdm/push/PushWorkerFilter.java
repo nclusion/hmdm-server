@@ -33,22 +33,34 @@ public final class PushWorkerFilter implements Filter {
     private static final String AUTH = "Authorization";
     private final WorkerPolicy policy;
     private final WorkerToken verifier;
+    private final GoogleSigningKeys signingKeys;
     private final PushWorkerAccessMapper access;
 
     @Inject
     public PushWorkerFilter(WorkerPolicy policy, PushWorkerAccessMapper access) {
-        this(policy, new WorkerToken(Clock.systemUTC(),
-                new GoogleSigningKeys(Clock.systemUTC(), GoogleSigningKeys::fetch)::get), access);
+        this(policy, access, new GoogleSigningKeys(Clock.systemUTC(), GoogleSigningKeys::fetch));
+    }
+
+    PushWorkerFilter(WorkerPolicy policy, PushWorkerAccessMapper access, GoogleSigningKeys signingKeys) {
+        this(policy, new WorkerToken(Clock.systemUTC(), signingKeys::get), access, signingKeys);
     }
 
     public PushWorkerFilter(WorkerPolicy policy, WorkerToken verifier, PushWorkerAccessMapper access) {
+        this(policy, verifier, access, null);
+    }
+
+    private PushWorkerFilter(WorkerPolicy policy, WorkerToken verifier, PushWorkerAccessMapper access,
+                             GoogleSigningKeys signingKeys) {
+        this.signingKeys = signingKeys;
         this.policy = policy;
         this.verifier = verifier;
         this.access = access;
     }
 
     @Override public void init(FilterConfig config) {}
-    @Override public void destroy() {}
+    @Override public void destroy() {
+        if (signingKeys != null) signingKeys.shutdown();
+    }
 
     @Override
     public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {

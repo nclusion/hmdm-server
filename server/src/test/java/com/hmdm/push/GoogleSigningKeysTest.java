@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
@@ -18,7 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.hmdm.push.WorkerTokenTest.*;
 import static org.junit.Assert.*;
@@ -33,16 +34,20 @@ public class GoogleSigningKeysTest {
         public Clock withZone(ZoneId zone) { throw new UnsupportedOperationException(); }
     };
 
-    private GoogleSigningKeys keys(int age) {
+    private byte[] document() {
         RSAPublicKey key = (RSAPublicKey) KEY.getPublic();
-        return new GoogleSigningKeys(clock, onTimeout -> {
+        String json = "{\"keys\":[{\"kty\":\"RSA\",\"alg\":\"RS256\",\"use\":\"sig\",\"kid\":\"" + id
+                + "\",\"n\":\"" + encode(key.getModulus().toByteArray())
+                + "\",\"e\":\"" + encode(key.getPublicExponent().toByteArray()) + "\"}]}";
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private GoogleSigningKeys keys(int age) {
+        return new GoogleSigningKeys(clock, deadline -> {
             requests++;
             if (id == null) throw new IOException("synthetic-network-error");
-            String json = "{\"keys\":[{\"kty\":\"RSA\",\"alg\":\"RS256\",\"use\":\"sig\",\"kid\":\"" + id
-                    + "\",\"n\":\"" + encode(key.getModulus().toByteArray())
-                    + "\",\"e\":\"" + encode(key.getPublicExponent().toByteArray()) + "\"}]}";
-            return GoogleSigningKeys.read(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)),
-                    "public, max-age=120, must-revalidate", age);
+            return GoogleSigningKeys.read(new ByteArrayInputStream(document()),
+                    "public, max-age=120, must-revalidate", age, deadline);
         });
     }
 
@@ -145,18 +150,35 @@ public class GoogleSigningKeysTest {
         assertEquals(3, requests);
     }
 
+    @Test
+    public void emptyResultPreservesFreshKeysAndStartsBackoff() {
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, deadline -> {
+            GoogleSigningKeys.Keys result = new GoogleSigningKeys.Keys(120);
+            if (++requests != 2) result.byId.put(id, KEY.getPublic());
+            return result;
+        });
+        assertTrue(KEY.getPublic().equals(keys.get(id)));
+        now += 119;
+        assertTrue(keys.get("unknown") == null);
+        assertTrue(KEY.getPublic().equals(keys.get(id)));
+        now++;
+        assertTrue(keys.get(id) == null);
+        assertEquals(2, requests);
+        now += 59;
+        assertTrue(KEY.getPublic().equals(keys.get(id)));
+        assertEquals(3, requests);
+    }
+
     private static class PausedSource implements GoogleSigningKeys.Source {
         final AtomicInteger calls = new AtomicInteger();
         final CountDownLatch started = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         final CountDownLatch interrupted = new CountDownLatch(1);
-        final CountDownLatch disconnected = new CountDownLatch(1);
         Thread fetcher;
 
-        @Override public GoogleSigningKeys.Keys fetch(Consumer<Runnable> onTimeout) throws IOException {
+        @Override public GoogleSigningKeys.Keys fetch(GoogleSigningKeys.Deadline deadline) throws IOException {
             if (calls.incrementAndGet() == 2) {
                 fetcher = Thread.currentThread();
-                onTimeout.accept(disconnected::countDown);
                 started.countDown();
                 try {
                     if (!release.await(10, TimeUnit.SECONDS)) throw new IOException();
@@ -218,8 +240,9 @@ public class GoogleSigningKeysTest {
             assertFalse(first.get(3500, TimeUnit.MILLISECONDS));
             assertFalse(second.get(500, TimeUnit.MILLISECONDS));
             assertEquals(2, source.calls.get());
+            now += 4;
+            assertFalse(verifier.valid(token, AUDIENCE, SUBJECT));
             assertTrue(source.interrupted.await(2, TimeUnit.SECONDS));
-            assertTrue(source.disconnected.await(1, TimeUnit.SECONDS));
             source.fetcher.join(1000);
             assertFalse(source.fetcher.isAlive());
             now += 59;
@@ -228,6 +251,166 @@ public class GoogleSigningKeysTest {
             now++;
             assertTrue(verifier.valid(token, AUDIENCE, SUBJECT));
             assertEquals(3, source.calls.get());
+        } finally {
+            source.release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    // Simulate a transport that continues to read after an interrupt. Only the test can release it.
+    private static class StuckSource implements GoogleSigningKeys.Source {
+        final AtomicInteger calls = new AtomicInteger();
+        final CountDownLatch[] started;
+        final CountDownLatch[] releases;
+        final Thread[] workers;
+
+        StuckSource(int count) {
+            started = new CountDownLatch[count];
+            releases = new CountDownLatch[count];
+            workers = new Thread[count];
+            for (int i = 0; i < count; i++) {
+                started[i] = new CountDownLatch(1);
+                releases[i] = new CountDownLatch(1);
+            }
+        }
+
+        @Override public GoogleSigningKeys.Keys fetch(GoogleSigningKeys.Deadline deadline) throws IOException {
+            int index = calls.getAndIncrement();
+            GoogleSigningKeys.Keys result = new GoogleSigningKeys.Keys(120);
+            if (index < releases.length) {
+                workers[index] = Thread.currentThread();
+                started[index].countDown();
+                long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                for (;;) {
+                    try {
+                        if (!releases[index].await(limit - System.nanoTime(), TimeUnit.NANOSECONDS)) throw new IOException();
+                        break;
+                    } catch (InterruptedException ignored) {
+                        // The fetch is still alive after cancellation.
+                    }
+                }
+                result.byId.put("late", KEY.getPublic());
+            } else {
+                result.byId.put("current", KEY.getPublic());
+            }
+            return result;
+        }
+
+        void release(int index) throws InterruptedException {
+            releases[index].countDown();
+            workers[index].join(1000);
+            assertFalse(workers[index].isAlive());
+        }
+
+        void releaseAll() {
+            for (CountDownLatch latch : releases) latch.countDown();
+        }
+    }
+
+    @Test
+    public void timedOutFetchCannotBlockRecoveryOrReplaceNewerKeys() throws Exception {
+        StuckSource source = new StuckSource(1);
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, source, 100, 4000, 100);
+        try {
+            assertTrue(keys.get("current") == null);
+            assertTrue(source.started[0].await(1, TimeUnit.SECONDS));
+            now += 63;
+            assertTrue(keys.get("current") == null);
+            assertEquals(1, source.calls.get());
+            now++;
+            assertTrue(KEY.getPublic().equals(keys.get("current")));
+            assertTrue(source.workers[0].isAlive());
+            source.release(0);
+            assertTrue(KEY.getPublic().equals(keys.get("current")));
+            assertTrue(keys.get("late") == null);
+            assertEquals(2, source.calls.get());
+        } finally {
+            source.releaseAll();
+        }
+    }
+
+    @Test
+    public void twoStuckFetchesLimitThreadsAndRefusalStartsBackoff() throws Exception {
+        StuckSource source = new StuckSource(2);
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, source, 100, 4000, 100);
+        try {
+            assertTrue(keys.get("current") == null);
+            assertTrue(source.started[0].await(1, TimeUnit.SECONDS));
+            now += 64;
+            assertTrue(keys.get("current") == null);
+            assertTrue(source.started[1].await(1, TimeUnit.SECONDS));
+            now += 64;
+            assertTrue(keys.get("current") == null);
+            assertEquals(2, source.calls.get());
+            source.release(0);
+            now += 59;
+            assertTrue(keys.get("current") == null);
+            assertTrue(keys.get("late") == null);
+            assertEquals(2, source.calls.get());
+            now++;
+            assertTrue(KEY.getPublic().equals(keys.get("current")));
+            assertEquals(3, source.calls.get());
+            source.release(1);
+            assertTrue(KEY.getPublic().equals(keys.get("current")));
+        } finally {
+            source.releaseAll();
+        }
+    }
+
+    @Test
+    public void readingStopsAtDeadlineBetweenSmallChunks() throws Exception {
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        AtomicInteger reads = new AtomicInteger();
+        InputStream trickle = new ByteArrayInputStream(document()) {
+            @Override public int read(byte[] bytes, int offset, int length) {
+                // Each piece takes one simulated second, shorter than the two-second read timeout.
+                now++;
+                reads.incrementAndGet();
+                return super.read(bytes, offset, Math.min(8, length));
+            }
+        };
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, deadline -> {
+            worker.set(Thread.currentThread());
+            return GoogleSigningKeys.read(trickle, "max-age=120", 0, deadline);
+        });
+        assertTrue(keys.get(id) == null);
+        worker.get().join(1000);
+        assertFalse(worker.get().isAlive());
+        assertEquals(4, reads.get());
+    }
+
+    @Test
+    public void responseSizeIsBoundedBeforeParsing() {
+        byte[] json = document();
+        byte[] padded = java.util.Arrays.copyOf(json, 65537);
+        java.util.Arrays.fill(padded, json.length, padded.length, (byte) ' ');
+        for (int size : new int[]{65536, 65537}) {
+            GoogleSigningKeys keys = new GoogleSigningKeys(clock, deadline ->
+                    GoogleSigningKeys.read(new ByteArrayInputStream(padded, 0, size), "max-age=120", 0, deadline));
+            assertEquals(size == 65536, keys.get(id) != null);
+        }
+    }
+
+    @Test
+    public void destroyInterruptsFetchAndPermanentlyClosesCache() throws Exception {
+        PausedSource source = new PausedSource();
+        GoogleSigningKeys keys = new GoogleSigningKeys(clock, source);
+        PushWorkerFilter filter = new PushWorkerFilter(null, null, keys);
+        assertTrue(KEY.getPublic().equals(keys.get("synthetic-key")));
+        now += 60;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> miss = pool.submit(() -> keys.get("unknown") == null);
+            assertTrue(source.started.await(2, TimeUnit.SECONDS));
+            pool.submit(filter::destroy).get(1, TimeUnit.SECONDS);
+            assertTrue(miss.get(1, TimeUnit.SECONDS));
+            assertTrue(source.interrupted.await(1, TimeUnit.SECONDS));
+            source.fetcher.join(1000);
+            assertFalse(source.fetcher.isAlive());
+            assertTrue(keys.get("synthetic-key") == null);
+            now += 240;
+            assertTrue(keys.get("synthetic-key") == null);
+            assertEquals(2, source.calls.get());
         } finally {
             source.release.countDown();
             pool.shutdownNow();
