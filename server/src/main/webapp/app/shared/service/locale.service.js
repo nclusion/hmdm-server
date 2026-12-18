@@ -55,7 +55,6 @@ angular.module('headwind-kiosk')
 
                     return value;
                 } else {
-                    console.error('Message key ', key, ' is missing from I18N resource bundle for locale ', locale);
                     return document.localization[locale]['error.internal.server'];
                 }
             },

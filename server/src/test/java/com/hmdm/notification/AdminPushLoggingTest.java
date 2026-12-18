@@ -88,8 +88,10 @@ public class AdminPushLoggingTest extends PushLogCapture {
         }
         push.setDeviceNumber("synthetic-unknown");
         text.setDeviceNumber("synthetic-unknown");
-        api.sendMessage(push);
-        textApi.sendMessage(text);
+        assertEquals("Attempt to send Push message to wrong device number synthetic-unknown",
+                api.sendMessage(push).getMessage());
+        assertEquals("Attempt to send message to wrong device number synthetic-unknown",
+                textApi.sendMessage(text).getMessage());
         expect(Level.ERROR, "errorCode=INVALID_TARGET");
         task.setMin("synthetic-mask");
         api.saveTask(task);
