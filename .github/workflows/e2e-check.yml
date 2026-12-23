@@ -1,0 +1,45 @@
+# Type-checks the e2e suite and lists its tests on each pull request that
+# changes it. It also runs the console-filter tests against the local mock
+# server. It does not run the deployed suite: that needs an environment and
+# its credentials, and this workflow gets no secrets.
+
+name: 'E2E check'
+
+on:
+  pull_request:
+    paths:
+      - 'e2e/**'
+      - '.github/workflows/e2e-check.yml'
+
+permissions:
+  contents: 'read'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: List the tests
+        run: npm run list
+
+      - name: Console filter
+        run: npx playwright install chromium && npx playwright test -c playwright.mock.config.ts
