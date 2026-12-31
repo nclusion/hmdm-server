@@ -7,6 +7,7 @@ import com.hmdm.persistence.mapper.ConfigurationFileMapper;
 import com.hmdm.persistence.mapper.ConfigurationMapper;
 import com.hmdm.persistence.mapper.CustomerMapper;
 import com.hmdm.persistence.mapper.DeviceMapper;
+import com.hmdm.persistence.mapper.UploadedFileMapper;
 import com.hmdm.persistence.mapper.UserMapper;
 import com.hmdm.rest.json.DeviceCreateOptions;
 import org.apache.log4j.AppenderSkeleton;
@@ -65,6 +66,7 @@ public class UnsecureDAOQRCodeKeyLoggingTest {
                 configurationMapper,
                 stub(CommonMapper.class),
                 stub(ApplicationMapper.class),
+                stub(UploadedFileMapper.class),
                 null,
                 null,
                 null,

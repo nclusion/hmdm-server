@@ -161,7 +161,7 @@ public class UpdateResourceCacheLookupTest {
 
     private UpdateResource newResource(ApplicationDAO applicationDAO) {
         UnsecureDAO unsecureDAO = new UnsecureDAO(
-                null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 files.getAbsolutePath(), 1, "com.example.launcher") {
             @Override
             public boolean isSingleCustomer() {

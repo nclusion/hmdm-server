@@ -127,7 +127,7 @@ public class PublicResource {
     // =================================================================================================================
     @ApiOperation(
             value = "Upload application",
-            notes = "Uploads application specification to MDM server"
+            notes = "Uploads application to MDM server. This method is only used by the AppList utility, no usage by the web backend"
     )
     @POST
     @Produces(MediaType.APPLICATION_JSON)

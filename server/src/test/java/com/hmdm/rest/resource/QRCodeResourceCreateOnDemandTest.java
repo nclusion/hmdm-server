@@ -35,7 +35,7 @@ public class QRCodeResourceCreateOnDemandTest {
         CustomerMapper customerMapper = (CustomerMapper) Proxy.newProxyInstance(
                 CustomerMapper.class.getClassLoader(), new Class<?>[]{CustomerMapper.class},
                 (self, method, args) -> "isMultiTenant".equals(method.getName()) ? Boolean.FALSE : null);
-        UnsecureDAO unsecureDAO = new UnsecureDAO(null, null, null, null, null, null, null, null, null, null, null,
+        UnsecureDAO unsecureDAO = new UnsecureDAO(null, null, null, null, null, null, null, null, null, null, null, null,
                 customerMapper, null, "files", 2, "com.hmdm.launcher");
 
         resource = new QRCodeResource(unsecureDAO, null, "files", "https://mdm.example.com/hmdm");

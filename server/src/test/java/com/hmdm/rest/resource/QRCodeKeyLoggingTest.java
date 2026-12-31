@@ -154,7 +154,7 @@ public class QRCodeKeyLoggingTest {
         private final Configuration foundConfiguration;
 
         StubUnsecureDAO(String filesDirectory, String foundKey, Configuration foundConfiguration) {
-            super(null, null, null, null, null, null, null, null, null, null, null, null, null,
+            super(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                     filesDirectory, 0, null);
             this.foundKey = foundKey;
             this.foundConfiguration = foundConfiguration;

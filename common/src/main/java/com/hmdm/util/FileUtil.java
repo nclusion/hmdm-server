@@ -26,10 +26,12 @@ import com.hmdm.persistence.domain.Customer;
 import java.io.*;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.EnumSet;
@@ -229,7 +231,8 @@ public final class FileUtil {
     }
 
     /**
-     * <p>Moves the specified uploaded file to desired location related to specified customer account.</p>
+     * <p>Moves the specified uploaded file to desired location related to specified customer account.
+     * The target file name is determined from the tmp file name</p>
      *
      * @param customer a customer account which the file belongs to.
      * @param filesDirectory a directory which holds all the files maintained by the application.
@@ -239,6 +242,26 @@ public final class FileUtil {
      * @throws FileExistsException if file already exists in
      */
     public static File moveFile(Customer customer, String filesDirectory, String localPath, String tmpFilePath) {
+        return moveFile(customer, filesDirectory, localPath, tmpFilePath, null);
+    }
+
+    /**
+     * <p>Moves the specified uploaded file to desired location related to specified customer account.
+     * The target file name is explicitly specified</p>
+     *
+     * <p>{@code newName} is used as given: the caller applies {@link #adjustFileName(String)} before it stores
+     * the same name, so the stored path and the file on disk match. The result must stay under the customer
+     * directory, else this method returns {@code null}.</p>
+     *
+     * @param customer a customer account which the file belongs to.
+     * @param filesDirectory a directory which holds all the files maintained by the application.
+     * @param localPath an optional local path to move file to.
+     * @param tmpFilePath a path to a temorary file to be moved.
+     * @param newName target file name, or {@code null} to use the name recovered from {@code tmpFilePath}.
+     * @return a file referencing the moved file if operation was successful; <code>null</code> otherwise.
+     * @throws FileExistsException if file already exists in
+     */
+    public static File moveFile(Customer customer, String filesDirectory, String localPath, String tmpFilePath, String newName) {
         // The source must be a staged upload: a file in the upload temp directory of filesDirectory.
         String stagedRoot = uploadTempDirectoryPath(filesDirectory);
         if (stagedRoot.isEmpty()) {
@@ -249,7 +272,10 @@ public final class FileUtil {
             return null;
         }
         // The staged name is client-supplied; neutralize characters that are unsafe in URLs and routing.
-        String fileName = adjustFileName(getNameFromTmpPath(localFile.getPath()));
+        String fileName = newName != null ? newName : adjustFileName(getNameFromTmpPath(localFile.getPath()));
+        while (fileName.startsWith("/")) {
+            fileName = fileName.substring(1);
+        }
 
         File filesBase = new File(filesDirectory);
         File customerBase = resolveContainedFile(filesBase, nullToEmpty(customer.getFilesDir()));
@@ -301,6 +327,107 @@ public final class FileUtil {
 
     }
 
+    /**
+     * <p>Renames a file of the customer. Both paths are relative to the customer files directory, and both must
+     * stay inside it, symbolic links included.</p>
+     *
+     * @param customer a customer account which the file belongs to.
+     * @param filesDirectory a directory which holds all the files maintained by the application.
+     * @param oldPath the current path of the file.
+     * @param newPath the new path of the file. The caller applies {@link #adjustFileName(String)} first.
+     * @return the moved file, or {@code null} if a path leaves the customer directory, the source is not a file,
+     *         or the move fails.
+     * @throws FileExistsException if a file already exists at {@code newPath}.
+     */
+    public static File renameContainedFile(Customer customer, String filesDirectory, String oldPath, String newPath) {
+        File customerBase = resolveContainedFile(new File(filesDirectory), nullToEmpty(customer.getFilesDir()));
+        if (customerBase == null) {
+            return null;
+        }
+        File source = resolveContainedChild(customerBase, oldPath);
+        if (source == null || !source.isFile()) {
+            return null;
+        }
+        File target = resolveContainedChild(customerBase, newPath);
+        if (target == null) {
+            return null;
+        }
+        if (target.exists()) {
+            throw new FileExistsException(customer, target.getName());
+        }
+        File parent = target.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+            // mkdirs can follow a symbolic link that appeared after the check; prove the parent again.
+            if (confirmContained(customerBase, parent.getPath()) == null) {
+                return null;
+            }
+        }
+        try {
+            Files.move(source.toPath(), target.toPath());
+            return target;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * <p>Moves a staged upload to an exact path of the customer. Unlike {@link #moveFile}, the path is used as
+     * given: no name is adjusted, so a stored path keeps pointing at the file.</p>
+     *
+     * @param customer a customer account which the file belongs to.
+     * @param filesDirectory a directory which holds all the files maintained by the application.
+     * @param tmpFilePath the staged upload; it must be a file in the upload temp directory.
+     * @param targetPath the target, relative to the customer files directory.
+     * @param replace {@code true} to replace a file at {@code targetPath}.
+     * @return the moved file, or {@code null} if a path leaves its base, the source is not a staged file, or the
+     *         move fails.
+     * @throws FileExistsException if {@code replace} is {@code false} and a file exists at {@code targetPath}.
+     */
+    public static File moveStagedFile(Customer customer, String filesDirectory, String tmpFilePath,
+                                      String targetPath, boolean replace) {
+        String stagedRoot = uploadTempDirectoryPath(filesDirectory);
+        if (stagedRoot.isEmpty()) {
+            return null;
+        }
+        File source = confirmContained(new File(stagedRoot), tmpFilePath);
+        if (source == null || !source.isFile()) {
+            return null;
+        }
+        File customerBase = resolveContainedFile(new File(filesDirectory), nullToEmpty(customer.getFilesDir()));
+        if (customerBase == null) {
+            return null;
+        }
+        File target = resolveContainedChild(customerBase, targetPath);
+        if (target == null) {
+            return null;
+        }
+        if (!replace && target.exists()) {
+            throw new FileExistsException(customer, target.getName());
+        }
+        File parent = target.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+            // mkdirs can follow a symbolic link that appeared after the check; prove the parent again.
+            if (confirmContained(customerBase, parent.getPath()) == null) {
+                return null;
+            }
+        }
+        try {
+            // Files.move copies and deletes when the staged file is on another file system.
+            if (replace) {
+                Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                Files.move(source.toPath(), target.toPath());
+            }
+            return target;
+        } catch (FileAlreadyExistsException e) {
+            throw new FileExistsException(customer, target.getName());
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     public static String translateURLToLocalFilePath(Customer customer, String url, String baseUrl) {
         final String prefixWithoutCustomer = baseUrl + "/files/";
         String prefix = prefixWithoutCustomer;
@@ -336,6 +463,7 @@ public final class FileUtil {
     }
 
     public static String createFileUrl(String baseUrl, String customerDir, String fileName) {
+        // TODO: Use files.directory from XML config!
         String url = baseUrl + "/files/";
         if (customerDir != null && !customerDir.equals("")) {
             url += customerDir + "/";
